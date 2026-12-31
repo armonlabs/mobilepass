@@ -188,7 +188,7 @@ class RemoteFlowTests: XCTestCase {
         XCTAssertEqual(headers["X-Device-Key-Id"], "key-1")
         XCTAssertEqual(headers["X-Any-Header"], "kept as it is")
         XCTAssertEqual(headers["Content-Type"], "application/json")
-        XCTAssertEqual(headers["x-armon-sdk-version"], "3.0.0-rc.1")
+        XCTAssertEqual(headers["x-armon-sdk-version"], "3.0.0-rc.2")
         XCTAssertEqual(headers["x-os"], "iOS")
         XCTAssertEqual(headers["x-mobkit-deviceid"], "installation-42")
         XCTAssertFalse(headers.keys.contains { $0.lowercased().hasPrefix("mobilepass-") })
@@ -283,7 +283,7 @@ class RemoteFlowTests: XCTestCase {
         }
         
         // What is needed to follow a pass afterwards
-        for value in ["SDK Version: 3.0.0-rc.1", "App provided credentials for /armon/access", "New POST request to /armon/access, request: ",
+        for value in ["SDK Version: 3.0.0-rc.2", "App provided credentials for /armon/access", "New POST request to /armon/access, request: ",
                       "Request to /armon/access completed, status: 200", "Pass flow is completed, result: 2, method: Remote, code: A-1001, status: 200"] {
             XCTAssertTrue(listener.logs.contains { $0.contains(value) }, value)
         }

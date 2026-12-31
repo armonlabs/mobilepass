@@ -59,7 +59,7 @@ Add dependency to app-level `build.gradle`:
 
 ```gradle
 dependencies {
-    implementation 'com.github.armonlabs:mobilepass:v3.0.0-rc.1'
+    implementation 'com.github.armonlabs:mobilepass:v3.0.0-rc.2'
 }
 ```
 
@@ -71,7 +71,7 @@ Add Swift package dependency by using File > Swift Packages > Add Package Depend
 https://github.com/armonlabs/mobilepass.git
 ```
 
-Choose "Exact Version" as the dependency rule and enter `3.0.0-rc.1`; Xcode does not pick a pre-release by itself.
+Choose "Exact Version" as the dependency rule and enter `3.0.0-rc.2`; Xcode does not pick a pre-release by itself.
 
 Make sure that your target is selected
 

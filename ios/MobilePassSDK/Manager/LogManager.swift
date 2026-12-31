@@ -45,7 +45,7 @@ class LogManager: NSObject {
     }
     
     func getVersion() -> String {
-        return "3.0.0-rc.1"
+        return "3.0.0-rc.2"
     }
     
     /// "start" is a value of ProcessInfo.systemUptime

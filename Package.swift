@@ -13,7 +13,7 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "MobilePassSDK",
-            url: "https://github.com/armonlabs/mobilepass/raw/v3.0.0-rc.1/ios/Distribution/MobilePassSDK.xcframework.3.0.0-rc.1.zip",
-            checksum: "386082f99d1d74f7a4ed101a7fd2091cfb6bf6715e521bee8451805f63dfd4f6"),
+            url: "https://github.com/armonlabs/mobilepass/raw/v3.0.0-rc.2/ios/Distribution/MobilePassSDK.xcframework.3.0.0-rc.2.zip",
+            checksum: "ad367e68807b5fbcd3e35e6e4fb9c5f0cceb0226376e39c7c9a566fa1dd37bf4"),
     ]
 )
