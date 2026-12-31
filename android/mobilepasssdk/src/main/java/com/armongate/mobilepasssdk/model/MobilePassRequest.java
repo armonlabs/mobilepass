@@ -2,15 +2,15 @@ package com.armongate.mobilepasssdk.model;
 
 import androidx.annotation.Nullable;
 
-/** What the app needs to know about a request to sign it. The values are exactly the ones that Mac+ receives. */
+/** What the app needs to know about a request to give its credentials. Use the values as they are. */
 public final class MobilePassRequest {
 
     public final String             method;
-    /** Path without the server address and the query, e.g. /armon/access */
+    /** Path without the server address and the query */
     public final String             path;
     /** Without the question mark, null when there is none */
     public final @Nullable String   query;
-    /** Text whose hash is signed, empty when the request has no body */
+    /** Empty when the request has no body */
     public final String             body;
 
     public MobilePassRequest(String method, String path, @Nullable String query, @Nullable String body) {

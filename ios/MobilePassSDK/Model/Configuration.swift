@@ -9,7 +9,7 @@ import Foundation
 
 public class Configuration {
     /**
-     Provides the member token and signature of each request.
+     Provides the credentials of each request.
      
      The SDK keeps a strong reference, prefer an object that does not hold a view controller.
      */
@@ -24,7 +24,7 @@ public class Configuration {
     /** Application installation id for identifying unique installation */
     var installationId: String?
     
-    /** Root address of the Mac+ API, e.g. https://api.macfit.com */
+    /** Root address of the Mac+ API, e.g. https://api.macfit.example */
     var serverUrl: String
     
     /** Language code to localize texts [tr | en] */

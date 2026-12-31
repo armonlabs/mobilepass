@@ -59,7 +59,7 @@ Add dependency to app-level `build.gradle`:
 
 ```gradle
 dependencies {
-    implementation 'com.github.armonlabs:mobilepass:v3.0.0-rc.2'
+    implementation 'com.github.armonlabs:mobilepass:v3.0.0-rc.3'
 }
 ```
 
@@ -71,7 +71,7 @@ Add Swift package dependency by using File > Swift Packages > Add Package Depend
 https://github.com/armonlabs/mobilepass.git
 ```
 
-Choose "Exact Version" as the dependency rule and enter `3.0.0-rc.2`; Xcode does not pick a pre-release by itself.
+Choose "Exact Version" as the dependency rule and enter `3.0.0-rc.3`; Xcode does not pick a pre-release by itself.
 
 Make sure that your target is selected
 
@@ -200,26 +200,20 @@ class ViewController: UIViewController, MobilePassDelegate {
 
 ## 🔑 Credential provider
 
-Every request to Mac+ carries the member token and a signature made with the device key that the app registered at login. The SDK does not hold that key and does not sign anything, it asks the app. There are two functions, because Mac+ expects the values in a different place on each channel:
+Every request carries credentials that only the app has. The SDK does not store or create them, it asks the app through `credentialProvider`:
 
-| Function (Android / iOS) | Who calls Mac+ | The app returns |
+| Function (Android / iOS) | When it is called | The app returns |
 | --- | --- | --- |
-| `getHeaders` / `headers(for:)` | The phone: remote pass, list, analytics, public key | HTTP headers: `Authorization` (with `Bearer `), `X-Request-Id`, `X-Request-Time`, `X-Device-Key-Id`, `X-Signature` |
-| `getBluetoothFields` / `bluetoothFields(for:)` | The device at the door | Body fields: `memberToken` (without `Bearer `), `requestId`, `requestTime`, `deviceKeyId`, `signature` |
+| `getHeaders` / `headers(for:)` | The phone sends the request itself | HTTP headers |
+| `getBluetoothFields` / `bluetoothFields(for:)` | Pass over Bluetooth | Fields of the request body |
 
-Both get a `MobilePassRequest` with everything that is signed: `method`, `path`, `query` and `body`. The signed text is the same on both channels, lines are separated by a single `\n`:
+The names of the values and how they are prepared are described in the Mac+ integration document that is shared with your team.
 
-```
-{METHOD}\n{PATH}\n{TIMESTAMP}\n{REQUEST_ID}\n{BODY_HASH}
-```
-
-- `BODY_HASH` is the SHA-256 of `request.body` (UTF-8) in lowercase hex. Use `path` and `body` as they are given, do not build them again. On Bluetooth they are the ones of the request that the device will send.
-- `TIMESTAMP` and `REQUEST_ID` are the values returned in the same answer.
-- Mac+ has not confirmed yet what is signed for a `GET`: whether the query is included, and the hash of an empty body.
-- The functions are called on the main thread, once for each request. Answer within 10 seconds, from any thread. Answer without an internet connection too, otherwise a Bluetooth pass cannot start.
-- The request id must be a new UUID every time, a repeated one is refused.
-- The SDK adds the values that it knows (SDK and app version, operating system, installation id, language header). If the app returns a value with the same name, the app's value is sent. `qrCodeId` always comes from the SDK.
-- For a Bluetooth pass the fields are asked while the SDK is scanning. If the device turns out to be of the previous generation, they are not used. If the flow continues with the other method, the function of that channel is called.
+- Both functions get a `MobilePassRequest` with `method`, `path`, `query` and `body`. Use them as they are given, do not build them again.
+- Return new values for every request, do not reuse the earlier ones.
+- The functions are called on the main thread, once for each request. Answer within 10 seconds, from any thread.
+- Answer without an internet connection too, otherwise a Bluetooth pass cannot start.
+- For a Bluetooth pass the fields are asked while the SDK is scanning, they may stay unused. If the flow continues with the other method, the function of that method is called.
 - The SDK keeps a strong reference to the provider. Prefer a separate object over an Activity or a view controller.
 
 ### Android
@@ -229,36 +223,14 @@ class CredentialProvider implements MobilePassCredentialProvider {
 
     @Override
     public void getHeaders(MobilePassRequest request, MobilePassCredentialCallback callback) {
-        String id = UUID.randomUUID().toString();
-        String time = utcNow(); // e.g. 2026-12-28T10:30:00Z
-
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Authorization", "Bearer " + session.getToken());
-        headers.put("X-Request-Id", id);
-        headers.put("X-Request-Time", time);
-        headers.put("X-Device-Key-Id", session.getDeviceKeyId());
-        headers.put("X-Signature", sign(request, time, id));
-
+        Map<String, String> headers = session.createHeaders(request);
         callback.onSuccess(headers); // or callback.onError(exception)
     }
 
     @Override
     public void getBluetoothFields(MobilePassRequest request, MobilePassCredentialCallback callback) {
-        String id = UUID.randomUUID().toString();
-        String time = utcNow();
-
-        Map<String, String> fields = new HashMap<>();
-        fields.put("memberToken", session.getToken());
-        fields.put("requestId", id);
-        fields.put("requestTime", time);
-        fields.put("deviceKeyId", session.getDeviceKeyId());
-        fields.put("signature", sign(request, time, id));
-
+        Map<String, String> fields = session.createBluetoothFields(request);
         callback.onSuccess(fields);
-    }
-
-    private String sign(MobilePassRequest request, String time, String id) {
-        return session.sign(request.method + "\n" + request.path + "\n" + time + "\n" + id + "\n" + sha256Hex(request.body));
     }
 }
 ```
@@ -268,38 +240,16 @@ class CredentialProvider implements MobilePassCredentialProvider {
 ```swift
 final class CredentialProvider: MobilePassCredentialProvider {
     func headers(for request: MobilePassRequest, completion: @escaping (Result<[String: String], Error>) -> Void) {
-        let id = UUID().uuidString
-        let time = utcNow() // e.g. 2026-12-28T10:30:00Z
-
-        completion(.success([ // or completion(.failure(error))
-            "Authorization": "Bearer \(session.token)",
-            "X-Request-Id": id,
-            "X-Request-Time": time,
-            "X-Device-Key-Id": session.deviceKeyId,
-            "X-Signature": sign(request, time: time, id: id)
-        ]))
+        completion(.success(session.createHeaders(request))) // or completion(.failure(error))
     }
 
     func bluetoothFields(for request: MobilePassRequest, completion: @escaping (Result<[String: String], Error>) -> Void) {
-        let id = UUID().uuidString
-        let time = utcNow()
-
-        completion(.success([
-            "memberToken": session.token,
-            "requestId": id,
-            "requestTime": time,
-            "deviceKeyId": session.deviceKeyId,
-            "signature": sign(request, time: time, id: id)
-        ]))
-    }
-
-    private func sign(_ request: MobilePassRequest, time: String, id: String) -> String {
-        return session.sign([request.method, request.path, time, id, sha256Hex(request.body)].joined(separator: "\n"))
+        completion(.success(session.createBluetoothFields(request)))
     }
 }
 ```
 
-`session`, `utcNow` and `sha256Hex` stand for the app's own code.
+`session` stands for the app's own code.
 
 ---
 
@@ -308,9 +258,9 @@ final class CredentialProvider: MobilePassCredentialProvider {
 - `apiKey` is removed and `credentialProvider` is required.
 - `serverUrl` is the root address of Mac+.
 - Minimum versions are iOS 15.0 and Android 6.0 (API 23).
-- Start the SDK after the member has signed in and the device key is registered, and start it again when the member changes.
-- `memberId` must be the MacFit number in the member token.
-- On Android the SDK no longer accepts invalid server certificates. The old setting affected the whole app, so check your own test servers too.
+- Start the SDK after the member has signed in, and start it again when the member changes.
+- `memberId` must belong to the member who has signed in.
+- The server must have a valid certificate, test servers included.
 - Handle the new results `7` and `8`.
 - Keep giving `barcode` and `installationId`, devices of the previous generation need them.
 - `message` of the result is empty except for devices of the previous generation. Choose the text in the app from `code` and the new `httpStatus`.
@@ -336,8 +286,8 @@ Process a scanned QR code and automatically start the pass flow.
 
 - `INVALID_FORMAT` (1) - Malformed QR data
 - `NOT_FOUND` (2) - Not in authorized list
-- `EXPIRED` (3) - QR code expired _(future use)_
-- `UNAUTHORIZED` (4) - User not authorized _(future use)_
+- `EXPIRED` (3) - QR code expired _(reserved)_
+- `UNAUTHORIZED` (4) - User not authorized _(reserved)_
 
 #### `sync()`
 
@@ -347,7 +297,7 @@ Synchronize authorized QR codes from server. Call on app launch or when refreshi
 
 Confirm that location verification passed. Call after verifying user is within the required radius.
 
-#### `cancelPassFlow()`
+#### `cancelFlow()`
 
 Cancel the current pass flow operation.
 
@@ -443,11 +393,11 @@ Credential States:
 
 **Result codes (`code`)**
 
-Carried from the server on remote access and from the device on Bluetooth access - the same field either way, so the app never needs to know which channel completed the flow. It is independent of `result`: `result` reports how the SDK flow ended, `code` reports what the access attempt itself returned. This is what separates "daily limit reached", "card blocked", "door could not be opened" and "service temporarily unavailable", all of which arrive as `result: 3` today.
+Carried from the server on remote access and from the device on Bluetooth access - the same field either way, so the app never needs to know which channel completed the flow. It is independent of `result`: `result` reports how the SDK flow ended, `code` reports what the access attempt itself returned. This is what separates "daily limit reached", "card blocked", "door could not be opened" and "service temporarily unavailable", all of which arrive as `result: 3`.
 
 `null` is a valid value and not an error. It means no code was produced, because the flow never reached the server or the device (cancelled flow, missing permission, Bluetooth disabled, location timeout) or because it completed against a terminal whose firmware does not send result codes yet. That last case will be the common one for a while, since apps update faster than devices. Fall back to your own static texts whenever `code` is `null`.
 
-Build your code table with a **default per prefix letter**, not per full code. Codes without a prefix (`INVALID_MEMBER`, `MERNIS_REQUIRED`...) come from Mac+ and need their own text or a general one:
+Build your code table with a **default per prefix letter**, not per full code. Codes without a prefix may arrive too and need their own text or a general one:
 
 ```
 A-1xxx  -> success
@@ -457,21 +407,20 @@ A-4xxx  -> client / session        -> refresh session, retry once
 A-5xxx  -> service communication   -> "try again shortly"
 A-6xxx  -> configuration           -> direct the user to club staff
 A-9999  -> unclassified            -> generic error + support
-B-*     -> MultiSport rejection    -> own text for known codes, general text otherwise
-C-*     -> FlyBy rejection         -> own text for known codes, general text otherwise
+B-*, C-* -> third party rejection   -> own text for known codes, general text otherwise
 ```
 
-The code list is intentionally open ended: `B-` and `C-` codes are passed through from third party providers without being interpreted, so a code your table has never seen may arrive at any time. Fall back to the prefix default; never show an "unknown code" error. Do not derive the code from the HTTP status or the other way around - the same status can carry different codes, and `INVALID_MEMBER` over Bluetooth means a refused token with 400 and an unknown member with 200.
+The code list is intentionally open ended: `B-` and `C-` codes are passed through from third party providers without being interpreted, so a code your table has never seen may arrive at any time. Fall back to the prefix default; never show an "unknown code" error. Do not derive the code from the HTTP status or the other way around - the same status can carry different codes, and the same code can come with different statuses.
 
-The status also depends on the channel. Over Bluetooth a rejected pass arrives with `200`, and `401` is about the integration token of the **device**, not about the member. Do not sign the member out because of it.
+The status also depends on the channel. Over Bluetooth a rejected pass arrives with `200`, and `401` is not about the member. Do not sign the member out because of it.
 
 **When the other method is tried**
 
-For `BluetoothThenRemote` and `RemoteThenBluetooth` codes, the second method is used only when the first request certainly was not processed: device not found, connection lost before the message was complete, no internet connection, no credentials, `A-4001` or HTTP 400 over Bluetooth (the token or the message was not accepted), or `A-5006` over Bluetooth (the device could not connect to Mac+ and sent nothing). `A-5005` is different: Mac+ gave no answer to the device but may have processed the pass. After a rejection, an unknown code or a missing answer the flow ends, so that a member is not charged for a second visit.
+For `BluetoothThenRemote` and `RemoteThenBluetooth` codes, the second method is used only when the first request certainly was not processed: device not found, connection lost before the message was complete, no internet connection, no credentials, or an answer of the device which says that the pass was not processed. After a rejection, an unknown code or a missing answer the flow ends, so that a member is not charged for a second visit.
 
 Two codes can be produced within a single pass when the QR code is configured as `BluetoothThenRemote` or `RemoteThenBluetooth`. The SDK reconciles them before reporting: a path that succeeded owns the result, otherwise the last path that produced a code wins. A path that produced no code never erases the code of an earlier one.
 
-A few codes mean something slightly different depending on the channel. `A-4001` is "rejected by request validation" from the server and "member not found locally or challenge failed" from the device. `A-3002` never comes from the device, since a terminal that answered over Bluetooth is by definition reachable.
+A few codes mean something slightly different depending on the channel. Prefer general texts that are true for both.
 
 **Note on `message`:** even a device of the previous generation may send it empty or truncated while the code is always intact. This is why the code table has to live in the app.
 
@@ -535,7 +484,7 @@ The same messages are written to the system log in release builds too, starting 
 - **Android:** `adb logcat -s MobilePass`
 - **iOS:** Console app, filter by subsystem `com.armongate.mobilepass`
 
-They never contain the token, the signature, keys or member details. The `request` (request id) and `connection` values match the logs of Mac+ and of the device, please include them when reporting a problem.
+They never contain credentials, keys or member details. Please include the `request` and `connection` values when reporting a problem.
 
 ---
 
@@ -545,7 +494,7 @@ They never contain the token, the signature, keys or member details. The `reques
 
 | Property                      | Type               | Required | Default | Description                                                    |
 | ----------------------------- | ------------------ | -------- | ------- | -------------------------------------------------------------- |
-| `credentialProvider`          | MobilePassCredentialProvider | ✅ Yes | - | Gives the member token and signature of each request |
+| `credentialProvider`          | MobilePassCredentialProvider | ✅ Yes | - | Gives the credentials of each request |
 | `memberId`                    | String             | ✅ Yes   | -       | User identifier                                                |
 | `serverUrl`                   | String             | ✅ Yes   | -       | Mac+ root address                                              |
 | `listener`                    | MobilePassDelegate | ✅ Yes   | -       | Callback handler                                               |
@@ -576,7 +525,7 @@ config.logLevel = LogLevel.INFO;
 
 | Property                      | Type                | Required | Default | Description                                                    |
 | ----------------------------- | ------------------- | -------- | ------- | -------------------------------------------------------------- |
-| `credentialProvider`          | MobilePassCredentialProvider | ✅ Yes | - | Gives the member token and signature of each request |
+| `credentialProvider`          | MobilePassCredentialProvider | ✅ Yes | - | Gives the credentials of each request |
 | `memberId`                    | String              | ✅ Yes   | -       | User identifier                                                |
 | `serverUrl`                   | String              | ✅ Yes   | -       | Mac+ root address                                              |
 | `delegate`                    | MobilePassDelegate? | No       | `nil`   | Callback handler                                               |

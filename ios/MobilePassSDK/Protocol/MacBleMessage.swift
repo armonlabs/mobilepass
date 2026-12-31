@@ -91,7 +91,7 @@ enum MacBleMessage {
         return try JSONSerialization.data(withJSONObject: content, options: [.withoutEscapingSlashes])
     }
     
-    /// Proof with the registered key of the member, the device lets employees through with it while Mac+ is not reachable
+    /// Proof with the registered key of the member
     static func employeeProof(memberPrivateKey: String, devicePublicKey: String, challenge: Data, requestId: String, qrCodeId: String) -> String? {
         guard let secret = CryptoManager.shared.getSecret(privateKey: memberPrivateKey, publicKey: devicePublicKey) else {
             return nil

@@ -9,7 +9,7 @@ import com.armongate.mobilepasssdk.delegate.MobilePassDelegate;
 public class Configuration {
 
     /**
-     * Provides the member token and signature of each request.
+     * Provides the credentials of each request.
      *
      * The SDK keeps a strong reference, prefer an object that does not hold an Activity.
      */
@@ -31,7 +31,7 @@ public class Configuration {
     public @Nullable String installationId;
 
     /**
-     * Root address of the Mac+ API, e.g. https://api.macfit.com
+     * Root address of the Mac+ API, e.g. https://api.macfit.example
      */
     public String serverUrl;
 

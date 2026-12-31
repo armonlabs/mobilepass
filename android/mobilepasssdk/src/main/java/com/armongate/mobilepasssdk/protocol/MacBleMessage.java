@@ -127,7 +127,7 @@ public final class MacBleMessage {
         return gson.toJson(content).getBytes(UTF8);
     }
 
-    /** Proof with the registered key of the member, the device lets employees through with it while Mac+ is not reachable */
+    /** Proof with the registered key of the member */
     public static String employeeProof(byte[] memberPrivateKeyPkcs8, byte[] devicePublicKey, byte[] challenge, String requestId, String qrCodeId) throws Exception {
         byte[] secret   = BleCrypto.sharedSecret(BleCrypto.readPkcs8PrivateKey(memberPrivateKeyPkcs8), devicePublicKey);
         byte[] key      = BleCrypto.hkdf(secret, challenge, INFO_EMPLOYEE, 32);

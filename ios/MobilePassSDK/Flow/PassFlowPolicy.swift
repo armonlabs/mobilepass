@@ -26,8 +26,6 @@ enum PassFlowPolicy {
         case .legacyDeviceRejected(let code, let reason):
             return !isLegacyRejection(code: code, reason: reason)
         case .serverRejected, .resultUnknown:
-            // A-3002, A-4002 and A-6001 could be added for 503 once Mac+ confirms
-            // that the visit is cancelled before the answer
             return false
         }
     }
