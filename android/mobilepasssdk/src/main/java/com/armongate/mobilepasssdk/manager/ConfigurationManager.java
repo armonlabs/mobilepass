@@ -10,11 +10,14 @@ import com.armongate.mobilepasssdk.constant.PassFlowStateCode;
 import com.armongate.mobilepasssdk.constant.QRCodeListState;
 import com.armongate.mobilepasssdk.constant.ServiceProviders;
 import com.armongate.mobilepasssdk.constant.StorageKeys;
+import com.armongate.mobilepasssdk.delegate.MobilePassCredentialProvider;
 import com.armongate.mobilepasssdk.enums.Language;
+import com.armongate.mobilepasssdk.flow.AppVersion;
 import com.armongate.mobilepasssdk.model.Configuration;
 import com.armongate.mobilepasssdk.model.CryptoKeyPair;
 import com.armongate.mobilepasssdk.model.QRCodeContent;
 import com.armongate.mobilepasssdk.model.QRCodeMatch;
+import com.armongate.mobilepasssdk.model.RequestError;
 import com.armongate.mobilepasssdk.model.StorageDataUserDetails;
 import com.armongate.mobilepasssdk.model.request.RequestPagination;
 import com.armongate.mobilepasssdk.model.request.RequestSetUserData;
@@ -63,23 +66,10 @@ public class ConfigurationManager {
     }
 
     public void setConfig(Context context, Configuration data) {
-        // Detect configuration changes that require cache clearing
-        boolean memberIdChanged = (mCurrentConfig != null && data != null && 
-                                    !data.memberId.equals(mCurrentConfig.memberId));
-        boolean apiKeyChanged = (mCurrentConfig != null && data != null && 
-                                 !data.apiKey.equals(mCurrentConfig.apiKey));
-        
         // Note: Service provider detection removed (no longer needed without UI dependencies)
         mCurrentServiceProvider = "Unknown";
         mCurrentContext = context;
         mCurrentConfig = data;
-        
-        // Clear security caches if memberId or apiKey changed
-        if (memberIdChanged || apiKeyChanged) {
-            LogManager.getInstance().info("Configuration changed (memberId or apiKey), clearing security caches");
-            HandshakeManager.getInstance().clearCache();
-            EphemeralKeyManager.getInstance().clear();
-        }
     }
 
     public void setReady() {
@@ -118,8 +108,21 @@ public class ConfigurationManager {
         return mCurrentConfig != null ? mCurrentConfig.memberId : "";
     }
 
-    public String getApiKey() {
-        return mCurrentConfig != null ? mCurrentConfig.apiKey : "";
+    public MobilePassCredentialProvider getCredentialProvider() {
+        return mCurrentConfig != null ? mCurrentConfig.credentialProvider : null;
+    }
+
+    /** Version of the app that uses the SDK, null when it cannot be read */
+    public String getAppVersion() {
+        if (mCurrentContext == null) {
+            return null;
+        }
+
+        try {
+            return AppVersion.normalize(mCurrentContext.getPackageManager().getPackageInfo(mCurrentContext.getPackageName(), 0).versionName);
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     public String getBarcodeId() { return mCurrentConfig != null ? mCurrentConfig.barcode : ""; }
@@ -133,8 +136,9 @@ public class ConfigurationManager {
     public String getServerURL() {
         String serverUrl = mCurrentConfig != null ? mCurrentConfig.serverUrl : "";
 
-        if (!serverUrl.isEmpty() && !serverUrl.endsWith("/")) {
-            serverUrl += "/";
+        // Paths of the requests begin with a slash
+        while (serverUrl.endsWith("/")) {
+            serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
         }
 
         return serverUrl;
@@ -166,10 +170,6 @@ public class ConfigurationManager {
         return mQRCodes.size();
     }
 
-    public String getConfigurationLog() {
-        return mCurrentConfig != null ? mCurrentConfig.getLog() : "";
-    }
-
     public int getQRCodeListState() {
         switch (DelegateManager.getInstance().getQRCodeListState()) {
             case QRCodeListState.SYNCING:
@@ -199,8 +199,9 @@ public class ConfigurationManager {
     private void getStoredQRCodes() {
         StorageManager.getInstance().deleteValue(mCurrentContext, StorageKeys.QRCODES);
 
-        String storageQRCodes       = StorageManager.getInstance().getValue(mCurrentContext, StorageKeys.LIST_QRCODES);
-        String storageAccessPoints  = StorageManager.getInstance().getValue(mCurrentContext, StorageKeys.LIST_ACCESSPOINTS);
+        String[] storedList         = ListStorage.load(mCurrentContext);
+        String storageQRCodes       = storedList != null ? storedList[0] : "";
+        String storageAccessPoints  = storedList != null ? storedList[1] : "";
 
         Gson gson = new Gson();
 
@@ -241,6 +242,12 @@ public class ConfigurationManager {
             LogManager.getInstance().error(message, LogCodes.CONFIGURATION_VALIDATION);
             throw new Error(message);
         }
+
+        if (mCurrentConfig.credentialProvider == null) {
+            String message = "Provide credential provider to continue, requests cannot be signed without it!";
+            LogManager.getInstance().error(message, LogCodes.CONFIGURATION_VALIDATION);
+            throw new Error(message);
+        }
     }
 
     private boolean checkKeyPair() {
@@ -256,6 +263,10 @@ public class ConfigurationManager {
 
         String storedUserKeys = StorageManager.getInstance().getValue(mCurrentContext, StorageKeys.USER_DETAILS, new SecureAreaManager(mCurrentContext));
 
+        if (!storedUserKeys.isEmpty() && SecureAreaManager.isPreviousFormat(StorageManager.getInstance().getValue(mCurrentContext, StorageKeys.USER_DETAILS))) {
+            StorageManager.getInstance().setValue(mCurrentContext, StorageKeys.USER_DETAILS, storedUserKeys, new SecureAreaManager(mCurrentContext));
+        }
+
         boolean newlyCreated = false;
         Gson gson = new Gson();
 
@@ -265,7 +276,7 @@ public class ConfigurationManager {
 
             for (StorageDataUserDetails user : mUserKeyDetails) {
                 if (user.userId.equals(getMemberId())) {
-                    LogManager.getInstance().info("Key pair has already been generated for member id: " + getMemberId());
+                    LogManager.getInstance().info("Key pair has already been generated for member");
                     mCurrentKeyPair = new CryptoKeyPair(user.publicKey, user.privateKey);
                     break;
                 }
@@ -274,7 +285,7 @@ public class ConfigurationManager {
 
         if (mCurrentKeyPair == null) {
             mCurrentKeyPair = CryptoManager.getInstance().generateKeyPair();
-            LogManager.getInstance().info("New key pair is generated for member id: " + getMemberId());
+            LogManager.getInstance().info("New key pair is generated for member");
             
             mUserKeyDetails.add(new StorageDataUserDetails(getMemberId(), mCurrentKeyPair.publicKey, mCurrentKeyPair.privateKey));
 
@@ -314,7 +325,9 @@ public class ConfigurationManager {
                     }
 
                     @Override
-                    public void onError(int statusCode, String message) {
+                    public void onError(RequestError error) {
+                        int statusCode = error.httpStatus;
+
                         DelegateManager.getInstance().onMemberIdSyncCompleted(false, statusCode);
                         LogManager.getInstance().error("Sending user info to server has failed with status code " + statusCode, LogCodes.CONFIGURATION_SERVER_SYNC_INFO);
 
@@ -322,7 +335,7 @@ public class ConfigurationManager {
                     }
                 });
             } else {
-                LogManager.getInstance().info("User info has already been sent to server for member id: " + getMemberId());
+                LogManager.getInstance().info("User info has already been sent to server for member");
                 getAccessPoints(false, false);
             }
         }
@@ -331,11 +344,13 @@ public class ConfigurationManager {
     private void processQRCodesResponse(ResponseAccessPointList response) {
         if (response == null) {
             LogManager.getInstance().error("Empty data received for access points list", LogCodes.CONFIGURATION_SERVER_SYNC_LIST);
+            onListFailed(0);
             return;
         }
 
         if (response.i == null || response.p == null) {
             LogManager.getInstance().error("Synchronization list response has invalid fields", LogCodes.CONFIGURATION_SERVER_SYNC_LIST);
+            onListFailed(0);
             return;
         }
 
@@ -400,10 +415,7 @@ public class ConfigurationManager {
             String valueQRCodesToStore      = new Gson().toJson(mQRCodes);
             String valueAccessPointsToStore = new Gson().toJson(mAccessPoints);
 
-            StorageManager.getInstance().setValue(mCurrentContext, StorageKeys.LIST_VERSION, ConfigurationDefaults.CurrentListVersion);
-            StorageManager.getInstance().setValue(mCurrentContext, StorageKeys.LIST_QRCODES, valueQRCodesToStore);
-            StorageManager.getInstance().setValue(mCurrentContext, StorageKeys.LIST_ACCESSPOINTS, valueAccessPointsToStore);
-            StorageManager.getInstance().setValue(mCurrentContext, StorageKeys.LIST_SYNC_DATE, new Date().getTime() + "");
+            ListStorage.save(mCurrentContext, valueQRCodesToStore, valueAccessPointsToStore, new Date().getTime());
 
             LogManager.getInstance().info("Updated QR Code list is ready to use, total: " + mQRCodes.size() + ", version: " + ConfigurationDefaults.CurrentListVersion);
             LogManager.getInstance().info("Updated Access Point list is ready to use, total: " + mAccessPoints.size() + ", version: " + ConfigurationDefaults.CurrentListVersion);
@@ -428,21 +440,27 @@ public class ConfigurationManager {
             }
 
             @Override
-            public void onError(int statusCode, String message) {
-                clearConfigActiveDate();
+            public void onError(RequestError error) {
+                if (error.httpStatus == 409) {
+                    clearConfigActiveDate();
 
-                if (statusCode == 409) {
                     LogManager.getInstance().warn("Sync error received for qr codes and access points, definition list will be retrieved again", LogCodes.CONFIGURATION_SERVER_SYNC_LIST);
                     getAccessPoints(true, true);
                 } else {
-                    DelegateManager.getInstance().onQRCodesSyncFailed(statusCode);
-
-                    LogManager.getInstance().error("Getting definition list of qr codes and access points has failed with status code " + statusCode, LogCodes.CONFIGURATION_SERVER_SYNC_LIST);
-                    LogManager.getInstance().warn(!mQRCodes.isEmpty() ? "Stored qr code list will be used for passing flow" : "There is no qr code that stored before to continue passing flow", LogCodes.CONFIGURATION_SERVER_SYNC_LIST);
-                    DelegateManager.getInstance().onQRCodeListStateChanged(QRCodeListState.USING_STORED_DATA_AFTER_ERROR, mQRCodes.size());
+                    onListFailed(error.httpStatus);
                 }
             }
         });
+    }
+
+    private void onListFailed(int statusCode) {
+        clearConfigActiveDate();
+
+        DelegateManager.getInstance().onQRCodesSyncFailed(statusCode);
+
+        LogManager.getInstance().error("Getting definition list of qr codes and access points has failed with status code " + statusCode, LogCodes.CONFIGURATION_SERVER_SYNC_LIST);
+        LogManager.getInstance().warn(!mQRCodes.isEmpty() ? "Stored qr code list will be used for passing flow" : "There is no qr code that stored before to continue passing flow", LogCodes.CONFIGURATION_SERVER_SYNC_LIST);
+        DelegateManager.getInstance().onQRCodeListStateChanged(QRCodeListState.USING_STORED_DATA_AFTER_ERROR, mQRCodes.size());
     }
 
     private void clearConfigActiveDate() {

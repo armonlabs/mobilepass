@@ -7,5 +7,5 @@ public class ConfigurationDefaults {
     public static final int     BLEConnectionTimeout    = 10;
     public static final int     LocationVerificationTimeout = 30;
     public static final String  Language                = "en";
-    public static final String  CurrentListVersion      = "1";
+    public static final String  CurrentListVersion      = "2";
 }

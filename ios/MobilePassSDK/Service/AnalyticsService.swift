@@ -2,86 +2,77 @@
 //  AnalyticsService.swift
 //  MobilePassSDK
 //
-//  Created by Erinc Cakir on 4.03.2025.
-//
 
+import Foundation
 
+/// Sends stored records one by one, since each of them needs its own headers from the app. A record
+/// stays in the queue until the server accepts it or it gets too old.
 class AnalyticsService {
-    private enum Constants {
-        static let maxRetryAgeHours: TimeInterval = 72
-        static let analyticsQueueKey = StorageKeys.ANALYTICS_QUEUE
+    
+    private static let maxAge: TimeInterval = 72 * 3600
+    private static var isSending = false
+    
+    func sendAnalytics(request: RequestAnalyticsData) {
+        DispatchQueue.main.async {
+            // Order must not change while a record is being sent
+            let limit = Date().addingTimeInterval(-AnalyticsService.maxAge)
+            let queue = self.loadQueue().filter { AnalyticsService.isSending || $0.timestamp > limit }
+            
+            self.saveQueue(queue + [AnalyticsQueueItem(request: request)])
+            
+            if !AnalyticsService.isSending {
+                AnalyticsService.isSending = true
+                self.sendNext(index: 0)
+            }
+        }
     }
-
+    
+    private func sendNext(index: Int) {
+        let queue = loadQueue()
+        
+        guard index < queue.count else {
+            AnalyticsService.isSending = false
+            return
+        }
+        
+        let request = ServiceRequest(method: "POST", path: "/armon/analytics", body: BaseService.toJson(queue[index].request.dictionary))
+        
+        BaseService.shared.send(request, ignoreContent: true) { (result: Result<ResponseDefault?, RequestError>) in
+            switch result {
+            case .success:
+                var current = self.loadQueue()
+                
+                if index < current.count {
+                    current.remove(at: index)
+                    self.saveQueue(current)
+                }
+                
+                self.sendNext(index: index)
+            case .failure(let error):
+                if case .serverRejected = error.failure {
+                    // Problem may be about this record only
+                    self.sendNext(index: index + 1)
+                } else {
+                    // No connection or no credentials, the rest would fail as well
+                    AnalyticsService.isSending = false
+                }
+            }
+        }
+    }
+    
     private func loadQueue() -> [AnalyticsQueueItem] {
-        guard let data = try? StorageManager.shared.getValue(key: Constants.analyticsQueueKey, secure: false),
-                let jsonData = data.data(using: .utf8),
-                let queue = try? JSONDecoder().decode([AnalyticsQueueItem].self, from: jsonData) else {
+        guard let stored = try? StorageManager.shared.getValue(key: StorageKeys.ANALYTICS_QUEUE, secure: false), !stored.isEmpty else {
             return []
         }
         
-        let cutoffDate = Date().addingTimeInterval(-Constants.maxRetryAgeHours * 3600)
-        return queue.filter { $0.timestamp > cutoffDate }
+        return (try? JSONUtil.shared.decodeJSONArray(jsonString: stored)) ?? []
     }
     
     private func saveQueue(_ queue: [AnalyticsQueueItem]) {
         do {
-            let data = try JSONEncoder().encode(queue)
-            guard let str = String(data: data, encoding: .utf8) else {
-                LogManager.shared.error(message: "Failed to encode analytics queue")
-                return
-            }
-            try StorageManager.shared.setValue(key: Constants.analyticsQueueKey, value: str, secure: false)
+            _ = try StorageManager.shared.setValue(key: StorageKeys.ANALYTICS_QUEUE, value: JSONUtil.shared.encodeJSONArray(data: queue), secure: false)
         } catch {
             LogManager.shared.error(message: "Failed to save analytics queue: \(error)")
         }
     }
-
-    func sendAnalytics(request: RequestAnalyticsData, completion: @escaping (Result<ResponseDefault?, RequestError>) -> Void) {
-        var queue = loadQueue()
-        var queuedItems = queue
-        queue.removeAll()
-        saveQueue(queue)
-
-        queuedItems.append(AnalyticsQueueItem(request: request))
-
-        var failedItems: [AnalyticsQueueItem] = []
-        var completeCount = 0;
-
-        // Process queued items first
-        for item in queuedItems {
-            BaseService.shared.requestPost(url: "api/v2/analytics", data: item.request.dictionary) { [weak self] (result: Result<ResponseDefault?, RequestError>) in
-                if case .failure(_) = result {
-                    // Re-queue failed item if it's not too old
-                    if item.timestamp > Date().addingTimeInterval(-Double(Constants.maxRetryAgeHours * 3600)) {
-                        failedItems.append(item)
-                    }
-                }
-
-                completeCount += 1
-                
-                if (completeCount == queuedItems.count) {
-                    if !failedItems.isEmpty {
-                        var currentQueue: [AnalyticsQueueItem] = []
-
-                        // Load queue
-                        if let data = try? StorageManager.shared.getValue(key: Constants.analyticsQueueKey, secure: false),
-                           let queue = try? JSONDecoder().decode([AnalyticsQueueItem].self, from: data.data(using: .utf8)!) {
-                            let cutoffDate = Date().addingTimeInterval(-Double(Constants.maxRetryAgeHours * 3600))
-                            currentQueue = queue.filter { $0.timestamp > cutoffDate }
-                        }
-
-                        // Append failed items to queue
-                        currentQueue.append(contentsOf: failedItems)
-
-                        // Save queue
-                        if let data = try? JSONEncoder().encode(currentQueue),
-                           let str = String(data: data, encoding: .utf8) {
-                            _ = try? StorageManager.shared.setValue(key: Constants.analyticsQueueKey, value: str, secure: false)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    
 }

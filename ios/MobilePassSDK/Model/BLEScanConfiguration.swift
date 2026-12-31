@@ -17,6 +17,8 @@ public struct BLEScanConfiguration {
     var deviceNumber:       Int
     var relayNumber:        Int
     var language:           Language
+    /// Token and signature for a device that uses the Mac+ flow
+    var credentials:        PendingCredentials? = nil
     
     init(devices: [ResponseAccessPointListTerminal], userId: String, userBarcode: String, qrCodeId: String, direction: Int, hardwareId: String, relayNumber: Int, language: Language) {
         self.dataUserId         = userId

@@ -1,6 +1,7 @@
 package com.armongate.mobilepasssdk.model;
 
 import com.armongate.mobilepasssdk.enums.Language;
+import com.armongate.mobilepasssdk.manager.PendingCredentials;
 import com.armongate.mobilepasssdk.model.response.ResponseAccessPointListTerminal;
 
 import java.util.HashMap;
@@ -18,6 +19,8 @@ public class BLEScanConfiguration {
     public int deviceNumber;
     public int relayNumber;
     public Language language;
+    /** Token and signature for a device that uses the Mac+ flow */
+    public PendingCredentials credentials;
 
     public BLEScanConfiguration(List<ResponseAccessPointListTerminal> devices, String userId, String userBarcode, String qrCodeId, String hardwareId, int direction, int relayNumber, Language language) {
         this.dataUserId         = userId;

@@ -23,34 +23,12 @@ public class MobilePass {
             
             ConfigurationManager.shared.setConfig(data: config)
             
-            LogManager.shared.info(message: "SDK Version: \(LogManager.shared.getVersion())")
+            LogManager.shared.info(message: "SDK Version: \(LogManager.shared.getVersion()) | App Version: \(ConfigurationManager.shared.getAppVersion() ?? "None") | iOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
             LogManager.shared.info(message: "Configuration: \(config.getLog())")
             
             try ConfigurationManager.shared.setReady()
-
-            // Perform initial handshake for request signing
-            performInitialHandshake()
         } catch {
             LogManager.shared.error(message: "Set configuration with given parameters failed!")
-        }
-    }
-    
-    /**
-     * Performs initial handshake to establish ephemeral key for request signing
-     * This is called during SDK initialization
-     */
-    private func performInitialHandshake() {
-        LogManager.shared.debug(message: "Performing initial handshake")
-        
-        HandshakeManager.shared.performHandshake { result in
-            switch result {
-            case .success():
-                LogManager.shared.info(message: "Initial handshake completed successfully")
-                
-            case .failure(let error):
-                LogManager.shared.warn(message: "Initial handshake failed: \(error.localizedDescription)")
-                LogManager.shared.warn(message: "Handshake will be retried automatically before next API request")
-            }
         }
     }
     

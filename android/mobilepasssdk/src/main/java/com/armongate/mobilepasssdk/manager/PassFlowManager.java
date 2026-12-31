@@ -10,18 +10,22 @@ import com.armongate.mobilepasssdk.constant.QRTriggerType;
 import com.armongate.mobilepasssdk.delegate.BluetoothManagerDelegate;
 import com.armongate.mobilepasssdk.enums.Language;
 import com.armongate.mobilepasssdk.enums.QRCodeErrorType;
+import com.armongate.mobilepasssdk.flow.AttemptFailure;
+import com.armongate.mobilepasssdk.flow.PassFlowPolicy;
 import com.armongate.mobilepasssdk.model.BLEScanConfiguration;
 import com.armongate.mobilepasssdk.model.DeviceCapability;
 import com.armongate.mobilepasssdk.model.DeviceConnectionStatus;
 import com.armongate.mobilepasssdk.model.LocationRequirement;
+import com.armongate.mobilepasssdk.model.MobilePassRequest;
 import com.armongate.mobilepasssdk.model.PassFlowState;
 import com.armongate.mobilepasssdk.model.QRCodeContent;
 import com.armongate.mobilepasssdk.model.QRCodeProcessResult;
-import com.armongate.mobilepasssdk.model.request.RequestAccess;
+import com.armongate.mobilepasssdk.model.RequestError;
 import com.armongate.mobilepasssdk.model.response.ResponseAccessPointListQRCode;
 import com.armongate.mobilepasssdk.model.response.ResponseMessage;
 import com.armongate.mobilepasssdk.service.AccessPointService;
 import com.armongate.mobilepasssdk.service.BaseService;
+import com.armongate.mobilepasssdk.service.MacRequest;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -68,11 +72,12 @@ public class PassFlowManager {
     private Handler bleTimeoutHandler = null;
     private Handler locationTimeoutHandler = null;
     private String bleScanSessionId = null;
+    private String flowId = null; // Changes with every flow, late answers of the previous ones are ignored
     private boolean isWaitingForBLEEnabled = false;
     private boolean isWaitingForLocationVerification = false;
     private boolean lastBleEnabledState = false;
     private String lastFailureMessage = null; // Store failure message from BLE or remote access
-    private String lastFailureCode = null; // Store failure result code from remote access
+    private AttemptFailure lastAnswer = null; // Last failure that has a code or an HTTP status
 
     // Setup
     private void setupBluetoothStateListener() {
@@ -103,13 +108,9 @@ public class PassFlowManager {
         this.actionList.clear();
         this.actionCurrent = "";
         this.lastFailureMessage = null;
-        this.lastFailureCode = null;
+        this.lastAnswer = null;
 
-        cancelBLETimeout();
-        cancelLocationTimeout();
-        bleScanSessionId = null;
-        isWaitingForBLEEnabled = false;
-        isWaitingForLocationVerification = false;
+        closeFlow();
     }
 
     public void cancelFlow() {
@@ -134,6 +135,36 @@ public class PassFlowManager {
             direction,
             clubId,
             clubName
+        );
+    }
+
+    /** Nothing that belongs to the current flow can change the result after this point */
+    private void closeFlow() {
+        cancelBLETimeout();
+        cancelLocationTimeout();
+
+        flowId = null;
+        bleScanSessionId = null;
+        isWaitingForBLEEnabled = false;
+        isWaitingForLocationVerification = false;
+        BluetoothManager.getInstance().delegate = null;
+    }
+
+    private void completeFlow(int resultCode, boolean isRemoteAccess, String message, String code, Integer httpStatus) {
+        LogManager.getInstance().info("Pass flow is completed, result: " + resultCode + ", method: " + (isRemoteAccess ? "Remote" : "Bluetooth")
+                + ", code: " + (code != null ? code : "None") + ", status: " + (httpStatus != null ? httpStatus : "None"));
+
+        closeFlow();
+
+        DelegateManager.getInstance().onCompleted(
+                resultCode,
+                isRemoteAccess,
+                getActiveDirection(),
+                getActiveClubId(),
+                getActiveClubName(),
+                message,
+                code,
+                httpStatus
         );
     }
 
@@ -210,11 +241,11 @@ public class PassFlowManager {
      * @return QRCodeProcessResult with validation status
      */
     public QRCodeProcessResult processQRCode(String data) {
-        LogManager.getInstance().info("Processing QR code: " + data);
+        LogManager.getInstance().info("Processing QR code data");
 
         // 0. Add current states
         if (!ConfigurationManager.getInstance().isMemberIdValid()) {
-            addToStates(PassFlowStateCode.DATA_INVALID_MEMBER_ID, ConfigurationManager.getInstance().getMemberId());
+            addToStates(PassFlowStateCode.DATA_INVALID_MEMBER_ID);
         }
 
         addToStates(ConfigurationManager.getInstance().getQRCodeListState(), "QR Codes Count: " + ConfigurationManager.getInstance().getQRCodesCount());
@@ -236,8 +267,9 @@ public class PassFlowManager {
         java.util.regex.Matcher matcher = regex.matcher(data);
 
         if (!matcher.matches()) {
-            addToStates(PassFlowStateCode.QRCODE_INVALID_FORMAT, data);
-            LogManager.getInstance().warn("QR code has invalid format: " + data, null);
+            // Any code can be scanned, its content does not belong to logs or analytics
+            addToStates(PassFlowStateCode.QRCODE_INVALID_FORMAT);
+            LogManager.getInstance().warn("QR code has invalid format", null);
             
             // Complete flow with failure
             DelegateManager.getInstance().onCompleted(PassFlowResultCode.FAIL, false, null, null, null);
@@ -258,7 +290,7 @@ public class PassFlowManager {
 
         if (content == null) {
             addToStates(PassFlowStateCode.QRCODE_NO_MATCH, qrCodeContent);
-            LogManager.getInstance().warn("QR code not found in authorized list", PassFlowStateCode.QRCODE_NO_MATCH);
+            LogManager.getInstance().warn("QR code not found in authorized list: " + qrCodeContent, PassFlowStateCode.QRCODE_NO_MATCH);
             
             // Complete flow with failure
             DelegateManager.getInstance().onCompleted(PassFlowResultCode.FAIL, false, null, null, null);
@@ -269,7 +301,7 @@ public class PassFlowManager {
         // 5. Validate QR code content structure
         if (!content.valid) {
             addToStates(PassFlowStateCode.QRCODE_CONTENT_INVALID, qrCodeContent);
-            LogManager.getInstance().warn("QR code configuration is invalid or incomplete", null);
+            LogManager.getInstance().warn("QR code configuration is invalid or incomplete: " + qrCodeContent, null);
             
             // Complete flow with failure
             DelegateManager.getInstance().onCompleted(
@@ -283,7 +315,7 @@ public class PassFlowManager {
             return new QRCodeProcessResult(false, QRCodeErrorType.INVALID_FORMAT);
         }
 
-        LogManager.getInstance().info("QR code content validated successfully");
+        LogManager.getInstance().info("QR code content validated successfully, id: " + content.qrCode.i + ", direction: " + content.qrCode.d);
         addToStates(PassFlowStateCode.QRCODE_FOUND);
 
         setQRData(content.qrCode != null ? content.qrCode.i : null,
@@ -292,6 +324,7 @@ public class PassFlowManager {
         buildActionList(content);
 
         this.activeQRCodeContent = content;
+        this.flowId = UUID.randomUUID().toString();
 
         executeNextAction();
 
@@ -431,20 +464,7 @@ public class PassFlowManager {
                         public void run() {
                             if (isWaitingForLocationVerification) {
                                 LogManager.getInstance().warn("Location verification timeout (" + timeout + "s) - user did not verify location", null);
-                                isWaitingForLocationVerification = false;
-                                
-                                // Clear delegate to stop receiving BLE callbacks (scan may not be active)
-                                BluetoothManager.getInstance().delegate = null;
-                                bleScanSessionId = null;
-                                
-                                // Complete flow as failed
-                                DelegateManager.getInstance().onCompleted(
-                                    PassFlowResultCode.FAIL_LOCATION_TIMEOUT,
-                                    true,
-                                    getActiveDirection(),
-                                    getActiveClubId(),
-                                    getActiveClubName()
-                                );
+                                completeFlow(PassFlowResultCode.FAIL_LOCATION_TIMEOUT, true, null, null, null);
                             }
                         }
                     }, timeout * 1000L);
@@ -476,13 +496,7 @@ public class PassFlowManager {
                 || activeQRCodeContent.qrCode == null) {
             LogManager.getInstance().error("Missing required data for Bluetooth execution", null);
             // Critical error: Complete flow as failed
-            DelegateManager.getInstance().onCompleted(
-                    PassFlowResultCode.FAIL,
-                    false,
-                    getActiveDirection(),
-                    getActiveClubId(),
-                    getActiveClubName()
-            );
+            completeFlow(PassFlowResultCode.FAIL, false, null, null, null);
             return;
         }
 
@@ -490,25 +504,25 @@ public class PassFlowManager {
 
         if (qrCode.i == null || qrCode.i.isEmpty()) {
             LogManager.getInstance().warn("QR code ID is empty", null);
-            fallbackOrFail();
+            onAttemptFailed(AttemptFailure.notSent(), null, false);
             return;
         }
 
         if (qrCode.d == null) {
             LogManager.getInstance().warn("Direction is empty", null);
-            fallbackOrFail();
+            onAttemptFailed(AttemptFailure.notSent(), null, false);
             return;
         }
 
         if (qrCode.h == null || qrCode.h.isEmpty()) {
             LogManager.getInstance().warn("Hardware ID is empty", null);
-            fallbackOrFail();
+            onAttemptFailed(AttemptFailure.notSent(), null, false);
             return;
         }
 
         if (qrCode.r == null) {
             LogManager.getInstance().warn("Relay number is empty", null);
-            fallbackOrFail();
+            onAttemptFailed(AttemptFailure.notSent(), null, false);
             return;
         }
 
@@ -527,7 +541,7 @@ public class PassFlowManager {
                 // Continue to next action (e.g., remote access) without waiting
                 // No callback needed - user chose to continue without BLE
                 LogManager.getInstance().info("BLE permission missing and continueWithoutBLE=true - skipping to next action silently");
-                fallbackOrFail();
+                onAttemptFailed(AttemptFailure.notSent(), null, false);
             } else {
                 // Wait for user to grant permission - but flow cannot auto-resume
                 // User must grant permission and scan QR code again
@@ -536,13 +550,7 @@ public class PassFlowManager {
                 DelegateManager.getInstance().needPermission(NeedPermissionType.NEED_PERMISSION_BLUETOOTH);
                 
                 // Complete flow as failed - user needs to grant permission and scan QR again
-                DelegateManager.getInstance().onCompleted(
-                    PassFlowResultCode.FAIL_PERMISSION,
-                    false,
-                    getActiveDirection(),
-                    getActiveClubId(),
-                    getActiveClubName()
-                );
+                completeFlow(PassFlowResultCode.FAIL_PERMISSION, false, null, null, null);
             }
             return;
         }
@@ -559,12 +567,23 @@ public class PassFlowManager {
                 // Continue to next action - skip Bluetooth
                 // No callback needed - user chose to continue without BLE
                 LogManager.getInstance().info("Bluetooth disabled and continueWithoutBLE=true - skipping to next action silently");
-                fallbackOrFail();
+                onAttemptFailed(AttemptFailure.notSent(), null, false);
             } else {
                 // Wait for user to enable Bluetooth
                 addToStates(PassFlowStateCode.RUN_ACTION_BLUETOOTH_OFF_WAITING);
                 LogManager.getInstance().warn("Waiting for Bluetooth to be enabled (continueWithoutBLE=" + shouldContinue + ", hasNoFallback=" + hasNoFallback + ")", PassFlowStateCode.RUN_ACTION_BLUETOOTH_OFF_WAITING);
                 isWaitingForBLEEnabled = true;
+                lastBleEnabledState = false;
+                // Without a listener the flow would not continue when the user turns Bluetooth on
+                BluetoothManager.getInstance().delegate = new BluetoothManagerDelegate() {
+                    @Override
+                    public void onConnectionStateChanged(DeviceConnectionStatus status) { }
+
+                    @Override
+                    public void onBLEStateChanged(DeviceCapability state) {
+                        handleBLEStateChange(state);
+                    }
+                };
                 DelegateManager.getInstance().needPermission(NeedPermissionType.NEED_ENABLE_BLE);
                 // App should show "Please enable Bluetooth" UI
             }
@@ -589,6 +608,10 @@ public class PassFlowManager {
                 language
         );
 
+        // Asked before the device is found, so that the member does not wait for it later
+        MobilePassRequest accessRequest = MacRequest.bluetoothAccess(qrCode.i);
+        config.credentials = accessRequest != null ? new PendingCredentials(accessRequest) : null;
+
         // Create unique session ID for this scan to prevent race conditions
         final String sessionId = UUID.randomUUID().toString();
         this.bleScanSessionId = sessionId;
@@ -604,53 +627,27 @@ public class PassFlowManager {
                 }
 
                 switch (status.state) {
-                    case CONNECTED:
-                        // Invalidate session FIRST to prevent duplicate terminal events
-                        bleScanSessionId = null;
-                        BluetoothManager.getInstance().delegate = null;
-                        
-                        // Bluetooth success! Cancel timeout and stop scan
+                    case MAC_PLUS_STARTED:
+                        // Transfer and result have their own time limits
                         cancelBLETimeout();
+                        break;
+
+                    case CONNECTED:
                         BluetoothManager.getInstance().stopScan(false); // Don't disconnect - already connected
-                        
+
                         LogManager.getInstance().info("Bluetooth connection successful with code: " + (status.resultCode != null ? status.resultCode : "None"));
                         addToStates(PassFlowStateCode.RUN_ACTION_BLUETOOTH_PASS_SUCCEED, status.resultCode);
 
                         // A path that succeeded owns the result; the other path's
                         // code, if any, is discarded
-                        DelegateManager.getInstance().onCompleted(
-                                PassFlowResultCode.SUCCESS,
-                                false,
-                            getActiveDirection(),
-                            getActiveClubId(),
-                            getActiveClubName(),
-                            status.message,
-                            status.resultCode
-                        );
+                        completeFlow(PassFlowResultCode.SUCCESS, false, status.message, status.resultCode, status.httpStatus);
                         break;
 
                     case FAILED:
                     case NOT_FOUND:
                         // Invalidate session FIRST to prevent duplicate terminal events
-                        bleScanSessionId = null;
-                        BluetoothManager.getInstance().delegate = null;
-                        
-                        // Bluetooth failed - cancel timeout and stop scan immediately
-                        cancelBLETimeout();
-                        BluetoothManager.getInstance().stopScan(true);
-                        
-                        // Store failure message and result code for potential use
-                        // in onCompleted. The last attempted path owns the code,
-                        // but a path that produced none must not erase the code of
-                        // an earlier one: on a RemoteThenBluetooth flow against
-                        // older firmware the remote code is the only one there is.
-                        lastFailureMessage = status.message;
-                        lastFailureCode = status.resultCode != null ? status.resultCode : lastFailureCode;
-
-                        LogManager.getInstance().warn("Bluetooth connection failed: " + status.message + " (code: " + (status.resultCode != null ? status.resultCode : "None") + ")", PassFlowStateCode.RUN_ACTION_BLUETOOTH_CONNECTION_FAILED);
-                        addToStates(PassFlowStateCode.RUN_ACTION_BLUETOOTH_CONNECTION_FAILED, status.message);
-                        
-                        fallbackOrFail();
+                        stopBluetoothAttempt();
+                        onBluetoothFailed(status);
                         break;
 
                     case CONNECTING:
@@ -689,15 +686,75 @@ public class PassFlowManager {
                 LogManager.getInstance().warn("Bluetooth scan timeout (" + timeout + "s) - no device found", PassFlowStateCode.RUN_ACTION_BLUETOOTH_TIMEOUT);
                 addToStates(PassFlowStateCode.RUN_ACTION_BLUETOOTH_TIMEOUT);
 
-                // Stop scanning
-                BluetoothManager.getInstance().stopScan(true);
+                stopBluetoothAttempt();
 
                 // Try next action if available
-                fallbackOrFail();
+                onAttemptFailed(AttemptFailure.notSent(), null, false);
             }
         }, timeout * 1000L);
 
         BluetoothManager.getInstance().startScan(config);
+    }
+
+    private void stopBluetoothAttempt() {
+        bleScanSessionId = null;
+        cancelBLETimeout();
+        BluetoothManager.getInstance().delegate = null;
+        BluetoothManager.getInstance().stopScan(true);
+    }
+
+    private void onBluetoothFailed(DeviceConnectionStatus status) {
+        AttemptFailure failure = status.failure;
+
+        LogManager.getInstance().warn("Bluetooth connection failed: " + failure.kind + " (code: " + (failure.code != null ? failure.code : "None") + ")", PassFlowStateCode.RUN_ACTION_BLUETOOTH_CONNECTION_FAILED);
+
+        switch (failure.kind) {
+            case RESULT_UNKNOWN:
+                addToStates(PassFlowStateCode.RUN_ACTION_BLUETOOTH_RESULT_UNKNOWN);
+                break;
+            case CREDENTIALS_UNAVAILABLE:
+                addToStates(PassFlowStateCode.RUN_ACTION_CREDENTIALS_UNAVAILABLE);
+                break;
+            case DEVICE_REJECTED:
+                addToStates(PassFlowStateCode.RUN_ACTION_BLUETOOTH_CONNECTION_FAILED, failure.code);
+                break;
+            default:
+                addToStates(PassFlowStateCode.RUN_ACTION_BLUETOOTH_CONNECTION_FAILED, status.message);
+                break;
+        }
+
+        onAttemptFailed(failure, status.message, false);
+    }
+
+    /**
+     * Continue with the other method or complete the flow
+     */
+    private void onAttemptFailed(AttemptFailure failure, String message, boolean isRemoteAccess) {
+        // The last attempted path owns the code and the status, but a path that
+        // produced none must not erase the ones of an earlier path
+        lastFailureMessage = message;
+
+        if (failure.code != null || failure.httpStatus != null) {
+            lastAnswer = failure;
+        }
+
+        if (!actionList.isEmpty() && PassFlowPolicy.canTryOtherMethod(failure)) {
+            LogManager.getInstance().info("Attempt has failed (" + failure.kind + "), trying next action");
+            executeNextAction();
+            return;
+        }
+
+        LogManager.getInstance().info("Attempt has failed (" + failure.kind + "), flow is completed");
+
+        int resultCode = PassFlowPolicy.resultCode(failure);
+
+        if (resultCode == PassFlowResultCode.FAIL) {
+            completeFlow(resultCode, isRemoteAccess, lastFailureMessage,
+                    lastAnswer != null ? lastAnswer.code : null, lastAnswer != null ? lastAnswer.httpStatus : null);
+        } else {
+            // Code of an earlier attempt would be misleading here
+            completeFlow(resultCode, isRemoteAccess, null, failure.code, failure.httpStatus);
+        }
     }
 
     /**
@@ -727,133 +784,65 @@ public class PassFlowManager {
                 || activeQRCodeContent.qrCode.i.isEmpty()) {
             LogManager.getInstance().error("Missing required data for remote access", null);
             // Critical error: Complete flow as failed
-            DelegateManager.getInstance().onCompleted(
-                    PassFlowResultCode.FAIL,
-                    true,
-                    getActiveDirection(),
-                    getActiveClubId(),
-                    getActiveClubName()
-            );
+            completeFlow(PassFlowResultCode.FAIL, true, null, null, null);
             return;
         }
 
-        RequestAccess request = new RequestAccess();
-        request.q = activeQRCodeContent.qrCode.i;
+        final String currentFlowId = flowId;
 
-        if (ConfigurationManager.getInstance().getInstallationId() != null && !ConfigurationManager.getInstance().getInstallationId().isEmpty()) {
-            request.i = ConfigurationManager.getInstance().getInstallationId();
-        }
-
-        new AccessPointService().remoteOpen(request, new BaseService.ServiceResultListener<ResponseMessage>() {
+        new AccessPointService().remoteOpen(activeQRCodeContent.qrCode.i, new BaseService.ServiceResultListener<ResponseMessage>() {
             @Override
             public void onCompleted(ResponseMessage result) {
+                if (currentFlowId == null || !currentFlowId.equals(flowId)) {
+                    LogManager.getInstance().info("Remote access answer of a previous flow is ignored");
+                    return;
+                }
+
                 String resultCode = result != null ? result.code : null;
 
                 LogManager.getInstance().info("Remote access successful with code: " + (resultCode != null ? resultCode : "None"));
                 addToStates(PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_PASS_SUCCEED, resultCode);
 
-                // Clear delegate to stop receiving BLE callbacks (scan may not be active)
-                BluetoothManager.getInstance().delegate = null;
-                bleScanSessionId = null;
-
-                DelegateManager.getInstance().onCompleted(
-                        PassFlowResultCode.SUCCESS,
-                        true,
-                    getActiveDirection(),
-                    getActiveClubId(),
-                    getActiveClubName(),
-                    result != null ? result.message : null,
-                    resultCode
-                );
+                // Only 200 is a success
+                completeFlow(PassFlowResultCode.SUCCESS, true, null, resultCode, 200);
             }
 
             @Override
-            public void onError(int errorCode, String message) {
-                this.onError(errorCode, message, null);
-            }
-
-            @Override
-            public void onError(int errorCode, String message, String resultCode) {
-                LogManager.getInstance().warn("Remote access failed: " + errorCode + " - " + message + " (code: " + (resultCode != null ? resultCode : "None") + ")", PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_REQUEST_FAILED);
-
-                // Store error message and result code for potential use in
-                // onCompleted. Same rule as the Bluetooth leg: the last attempted
-                // path owns the code, but a path that produced none does not erase
-                // the code of an earlier one.
-                lastFailureMessage = message;
-                lastFailureCode = resultCode != null ? resultCode : lastFailureCode;
-
-                // Handle specific error codes
-                switch (errorCode) {
-                    case 401:
-                        addToStates(PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_UNAUTHORIZED, message);
-                        break;
-                    case 404:
-                        addToStates(PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_DEVICE_NOT_CONNECTED, message);
-                        break;
-                    case 408:
-                        addToStates(PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_DEVICE_TIMEOUT, message);
-                        break;
-                    case 0:
-                        addToStates(PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_NO_NETWORK, message);
-                        break;
-                    default:
-                        addToStates(PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_REQUEST_FAILED, message);
-                        break;
+            public void onError(RequestError error) {
+                if (currentFlowId == null || !currentFlowId.equals(flowId)) {
+                    LogManager.getInstance().info("Remote access answer of a previous flow is ignored");
+                    return;
                 }
 
-                // Important: Don't fallback to Bluetooth if unauthorized (401)
-                // User is not authorized - Bluetooth won't help either!
-                boolean shouldTryFallback = errorCode != 401 && !actionList.isEmpty();
-
-                if (shouldTryFallback) {
-                    LogManager.getInstance().info("Remote access failed (code: " + errorCode + "), trying next action (Bluetooth fallback)");
-                    executeNextAction();
-                } else {
-                    if (errorCode == 401) {
-                        LogManager.getInstance().info("Remote access failed: Unauthorized (401) - no fallback");
-                    } else {
-                        LogManager.getInstance().info("Remote access failed - no fallback action available");
-                    }
-
-                    DelegateManager.getInstance().onCompleted(
-                            PassFlowResultCode.FAIL,
-                            true,
-                            getActiveDirection(),
-                            getActiveClubId(),
-                            getActiveClubName(),
-                            message,
-                            lastFailureCode
-                    );
-                }
+                addToStates(remoteFailureState(error), error.failure.code);
+                onAttemptFailed(error.failure, null, true);
             }
         });
     }
 
-    /**
-     * Fallback to next action or fail
-     */
-    private void fallbackOrFail() {
-        if (!actionList.isEmpty()) {
-            LogManager.getInstance().info("Trying next action");
-            executeNextAction();
-        } else {
-            LogManager.getInstance().info("No fallback action available");
-            
-            // Clear delegate to stop receiving BLE callbacks
-            // (scan already stopped by timeout or FAILED case)
-            BluetoothManager.getInstance().delegate = null;
-            bleScanSessionId = null;
-            
-            DelegateManager.getInstance().onCompleted(
-                    PassFlowResultCode.FAIL,
-                    actionCurrent.equals("remoteAccess"),
-                    getActiveDirection(),
-                    getActiveClubId(),
-                    getActiveClubName(),
-                    lastFailureMessage,
-                    lastFailureCode
-            );
+    private int remoteFailureState(RequestError error) {
+        switch (error.failure.kind) {
+            case NOT_SENT:
+                return PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_NO_NETWORK;
+            case CREDENTIALS_UNAVAILABLE:
+                return PassFlowStateCode.RUN_ACTION_CREDENTIALS_UNAVAILABLE;
+            case RESULT_UNKNOWN:
+                return PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_RESULT_UNKNOWN;
+            default:
+                break;
         }
+
+        if (error.httpStatus == 401) {
+            return PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_UNAUTHORIZED;
+        }
+
+        // The same status is used for different results, only the code tells them apart
+        if ("A-3002".equals(error.failure.code)) {
+            return PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_DEVICE_NOT_CONNECTED;
+        } else if ("A-3003".equals(error.failure.code)) {
+            return PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_DEVICE_TIMEOUT;
+        }
+
+        return PassFlowStateCode.RUN_ACTION_REMOTE_ACCESS_REQUEST_FAILED;
     }
 }

@@ -32,6 +32,11 @@ public class PacketHeaders {
             byte MACFIT_CHALLENGE_WITH_RESULTCODE       = 0x08;
             /** Extended challenge result, answered only to MACFIT_CHALLENGE_WITH_RESULTCODE */
             byte CHALLENGE_RESULT_WITH_CODE             = 0x09;
+            /** First message of the Mac+ flow, sent only when the device declares MAC_PLUS */
+            byte MAC_PLUS_START                         = 0x0A;
+            byte MAC_PLUS_CHUNK                         = 0x0B;
+            /** Result of the Mac+ flow */
+            byte MAC_PLUS_RESULT                        = 0x0C;
         }
 
         /**
@@ -43,6 +48,7 @@ public class PacketHeaders {
          */
         interface CAPABILITY {
             int RESULT_CODE = 0x01;
+            int MAC_PLUS = 0x02;
         }
 
         interface FAILURE_REASON {

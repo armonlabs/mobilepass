@@ -1,9 +1,13 @@
 package com.armongate.mobilepasssdk.model;
 
+import com.armongate.mobilepasssdk.flow.AttemptFailure;
+
 public class DeviceConnectionStatus {
 
     public enum ConnectionState {
         CONNECTING,
+        /** Device uses the Mac+ flow, its own time limits apply from now on */
+        MAC_PLUS_STARTED,
         CONNECTED,
         FAILED,
         DISCONNECTED,
@@ -29,6 +33,12 @@ public class DeviceConnectionStatus {
      */
     public String           resultCode;
 
+    /** Status of the answer of Mac+, only from a device that uses the Mac+ flow */
+    public Integer          httpStatus;
+
+    /** What the failure means for the rest of the flow, set only with FAILED and NOT_FOUND */
+    public AttemptFailure   failure;
+
     public DeviceConnectionStatus(String id, ConnectionState state, Integer failReason, String message) {
         this(id, state, failReason, message, null);
     }
@@ -39,6 +49,26 @@ public class DeviceConnectionStatus {
         this.failReason     = failReason;
         this.message        = message;
         this.resultCode     = resultCode;
+
+        if (state == ConnectionState.FAILED || state == ConnectionState.NOT_FOUND) {
+            // Without an answer from the device nothing has been processed
+            this.failure = failReason != null || resultCode != null
+                    ? AttemptFailure.legacyDeviceRejected(resultCode, failReason)
+                    : AttemptFailure.notSent();
+        }
+    }
+
+    public static DeviceConnectionStatus macPlusSucceeded(String id, String code, Integer httpStatus) {
+        DeviceConnectionStatus status = new DeviceConnectionStatus(id, ConnectionState.CONNECTED, null, null, code);
+        status.httpStatus = httpStatus;
+        return status;
+    }
+
+    public static DeviceConnectionStatus macPlusFailed(String id, AttemptFailure failure) {
+        DeviceConnectionStatus status = new DeviceConnectionStatus(id, ConnectionState.FAILED, null, null, failure.code);
+        status.httpStatus   = failure.httpStatus;
+        status.failure      = failure;
+        return status;
     }
 
 }

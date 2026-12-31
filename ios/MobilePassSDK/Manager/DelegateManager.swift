@@ -84,10 +84,10 @@ class DelegateManager: NSObject {
             steps: analyticsSteps
         )
 
-        AnalyticsService().sendAnalytics(request: request) { _ in }
+        AnalyticsService().sendAnalytics(request: request)
     }
     
-    func onCompleted(resultCode: Int, isRemoteAccess: Bool, direction: Direction?, clubId: String?, clubName: String?, message: String? = nil, code: String? = nil) {
+    func onCompleted(resultCode: Int, isRemoteAccess: Bool, direction: Direction?, clubId: String?, clubName: String?, message: String? = nil, code: String? = nil, httpStatus: Int? = nil) {
         DispatchQueue.main.async {
             self.mobilePassDelegate?.onPassFlowStateChanged(
                 state: .completed(result: PassFlowResult(
@@ -97,7 +97,8 @@ class DelegateManager: NSObject {
                 clubId: clubId,
                     clubName: clubName,
                     message: message,
-                    code: code
+                    code: code,
+                    httpStatus: httpStatus
                 ))
             )
         }

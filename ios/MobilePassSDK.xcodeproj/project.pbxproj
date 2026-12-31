@@ -7,6 +7,21 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1DA07C2F096313C10505B62F /* PolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A09067C24CE51449F4A736E4 /* PolicyTests.swift */; };
+		2E5309BAB75A4182846BF34C /* CredentialValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 051D92C288C3572878F4DF55 /* CredentialValidator.swift */; };
+		31C5706CEEF271FABF1B23E9 /* MobilePassSDK.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DE14A07125CF4C9200F8B8B3 /* MobilePassSDK.framework */; };
+		37CC38A4DA2EC9A5B553CCA7 /* MacBleMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84BBAFCDFD25DE5DCE2F6E4A /* MacBleMessage.swift */; };
+		411DF7A6E8EA5929BE01CCED /* ListSeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 103A91C7EC813A31D1176C60 /* ListSeal.swift */; };
+		467ADF3E75A029924B47F74E /* RemoteFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F795791A01663B3E9A40BFE /* RemoteFlowTests.swift */; };
+		48D6CB775F08E36A2422D814 /* CredentialManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0B6DE3B0B29CB2A6CA402A /* CredentialManager.swift */; };
+		5CD8EB3146D7C10B4D5DACB0 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4C220F088E2552B5B8194B72 /* Foundation.framework */; };
+		64C51076145652B777751CE4 /* ListStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C9C4C39E5248B7AF9D74C59 /* ListStorage.swift */; };
+		676517472426CECA414DA4EF /* AppVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8E0591AF1B33BDC894C78A9 /* AppVersion.swift */; };
+		7CE61F3BDB9E85C692CAE1BE /* AttemptFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0294F703A4D33BF1A9A09A8F /* AttemptFailure.swift */; };
+		7F66D5E5167F398FFD025766 /* ProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20F1E18D0F6511CB16C22644 /* ProtocolTests.swift */; };
+		848785C5EEA13422672CA7EF /* MacRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7882C50FC8867D0BDA2A945 /* MacRequest.swift */; };
+		9C98A58E6C41F199C728862E /* MobilePassCredentialProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60F0967753638A7B1D666A3 /* MobilePassCredentialProvider.swift */; };
+		B5FC6D724029FA511B3EB0E1 /* MacBleTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426CAA88D14231C0CD02177E /* MacBleTransfer.swift */; };
 		DE07C72325D181E100BD7021 /* BluetoothManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE07C72225D181E100BD7021 /* BluetoothManager.swift */; };
 		DE14A07625CF4C9200F8B8B3 /* MobilePassSDK.h in Headers */ = {isa = PBXBuildFile; fileRef = DE14A07425CF4C9200F8B8B3 /* MobilePassSDK.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		DE14A09A25D11C9500F8B8B3 /* MobilePass.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE14A09925D11C9500F8B8B3 /* MobilePass.swift */; };
@@ -26,7 +41,6 @@
 		DE30E52B25DD182F004CAED2 /* ConfigurationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE30E52A25DD182F004CAED2 /* ConfigurationManager.swift */; };
 		DE30E53325DD38FD004CAED2 /* RequestPagination.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE30E53225DD38FD004CAED2 /* RequestPagination.swift */; };
 		DE30E53725DD393D004CAED2 /* RequestSetUserData.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE30E53625DD393D004CAED2 /* RequestSetUserData.swift */; };
-		DE30E53A25DD397F004CAED2 /* RequestAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE30E53925DD397F004CAED2 /* RequestAccess.swift */; };
 		DE30E53E25DD39F6004CAED2 /* Direction.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE30E53D25DD39F6004CAED2 /* Direction.swift */; };
 		DE30E54225DD3AB3004CAED2 /* ResponsePagination.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE30E54125DD3AB3004CAED2 /* ResponsePagination.swift */; };
 		DE30E55425DD3C26004CAED2 /* QRTriggerType.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE30E55325DD3C26004CAED2 /* QRTriggerType.swift */; };
@@ -49,10 +63,6 @@
 		DEB3116625EC2F9A00DD91AF /* DeviceConnectionStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEB3116525EC2F9A00DD91AF /* DeviceConnectionStatus.swift */; };
 		DEB3116925EC2FB600DD91AF /* DeviceInRange.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEB3116825EC2FB600DD91AF /* DeviceInRange.swift */; };
 		DEB3116C25EC2FD900DD91AF /* DeviceCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEB3116B25EC2FD900DD91AF /* DeviceCapability.swift */; };
-		DECC839B2EE1AFCB00FF955D /* ResponseHandshake.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC839A2EE1AFCB00FF955D /* ResponseHandshake.swift */; };
-		DECC839D2EE1AFD200FF955D /* RequestHandshake.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC839C2EE1AFD200FF955D /* RequestHandshake.swift */; };
-		DECC83A02EE1AFDF00FF955D /* EphemeralKeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC839E2EE1AFDF00FF955D /* EphemeralKeyManager.swift */; };
-		DECC83A12EE1AFDF00FF955D /* HandshakeManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECC839F2EE1AFDF00FF955D /* HandshakeManager.swift */; };
 		DECEC29126CE50A700280603 /* ConfigurationDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECEC29026CE50A700280603 /* ConfigurationDefaults.swift */; };
 		DECEC29326CFF35E00280603 /* LogCodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = DECEC29226CFF35E00280603 /* LogCodes.swift */; };
 		DED2AE1C289016E600CDF0FB /* PassResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = DED2AE1B289016E600CDF0FB /* PassResult.swift */; };
@@ -90,9 +100,35 @@
 		DEFEC1A92A28C223002899F3 /* PassFlowState.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEFEC1A82A28C223002899F3 /* PassFlowState.swift */; };
 		DEFEC1AB2A28C2DA002899F3 /* PassFlowResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEFEC1AA2A28C2DA002899F3 /* PassFlowResult.swift */; };
 		DEFEC1AD2A28C37B002899F3 /* PassFlowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEFEC1AC2A28C37B002899F3 /* PassFlowManager.swift */; };
+		E052E2222C87278356BE6295 /* LegacyChallengeResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D62755928128787362D9091 /* LegacyChallengeResponse.swift */; };
+		FAB1477CC558544D6BDC12E9 /* PassFlowPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F150316A05991ECCC44A0D75 /* PassFlowPolicy.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		22D6132A1BDF8D2D054D852C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DE14A06825CF4C9100F8B8B3 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DE14A07025CF4C9200F8B8B3;
+			remoteInfo = MobilePassSDK;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		0294F703A4D33BF1A9A09A8F /* AttemptFailure.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AttemptFailure.swift; sourceTree = "<group>"; };
+		051D92C288C3572878F4DF55 /* CredentialValidator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CredentialValidator.swift; sourceTree = "<group>"; };
+		103A91C7EC813A31D1176C60 /* ListSeal.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ListSeal.swift; sourceTree = "<group>"; };
+		20F1E18D0F6511CB16C22644 /* ProtocolTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProtocolTests.swift; sourceTree = "<group>"; };
+		3D62755928128787362D9091 /* LegacyChallengeResponse.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LegacyChallengeResponse.swift; sourceTree = "<group>"; };
+		426CAA88D14231C0CD02177E /* MacBleTransfer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MacBleTransfer.swift; sourceTree = "<group>"; };
+		4C220F088E2552B5B8194B72 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		7F795791A01663B3E9A40BFE /* RemoteFlowTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RemoteFlowTests.swift; sourceTree = "<group>"; };
+		84BBAFCDFD25DE5DCE2F6E4A /* MacBleMessage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MacBleMessage.swift; sourceTree = "<group>"; };
+		8C9C4C39E5248B7AF9D74C59 /* ListStorage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ListStorage.swift; sourceTree = "<group>"; };
+		A09067C24CE51449F4A736E4 /* PolicyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PolicyTests.swift; sourceTree = "<group>"; };
+		B7882C50FC8867D0BDA2A945 /* MacRequest.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MacRequest.swift; sourceTree = "<group>"; };
+		C8E0591AF1B33BDC894C78A9 /* AppVersion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppVersion.swift; sourceTree = "<group>"; };
+		C9EC7057BDE6DB409DCE1B8F /* MobilePassSDKTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MobilePassSDKTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE07C72225D181E100BD7021 /* BluetoothManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothManager.swift; sourceTree = "<group>"; };
 		DE14A07125CF4C9200F8B8B3 /* MobilePassSDK.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = MobilePassSDK.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE14A07425CF4C9200F8B8B3 /* MobilePassSDK.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MobilePassSDK.h; sourceTree = "<group>"; };
@@ -114,7 +150,6 @@
 		DE30E52A25DD182F004CAED2 /* ConfigurationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationManager.swift; sourceTree = "<group>"; };
 		DE30E53225DD38FD004CAED2 /* RequestPagination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestPagination.swift; sourceTree = "<group>"; };
 		DE30E53625DD393D004CAED2 /* RequestSetUserData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestSetUserData.swift; sourceTree = "<group>"; };
-		DE30E53925DD397F004CAED2 /* RequestAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestAccess.swift; sourceTree = "<group>"; };
 		DE30E53D25DD39F6004CAED2 /* Direction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Direction.swift; sourceTree = "<group>"; };
 		DE30E54125DD3AB3004CAED2 /* ResponsePagination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponsePagination.swift; sourceTree = "<group>"; };
 		DE30E55325DD3C26004CAED2 /* QRTriggerType.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRTriggerType.swift; sourceTree = "<group>"; };
@@ -137,10 +172,6 @@
 		DEB3116525EC2F9A00DD91AF /* DeviceConnectionStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceConnectionStatus.swift; sourceTree = "<group>"; };
 		DEB3116825EC2FB600DD91AF /* DeviceInRange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceInRange.swift; sourceTree = "<group>"; };
 		DEB3116B25EC2FD900DD91AF /* DeviceCapability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCapability.swift; sourceTree = "<group>"; };
-		DECC839A2EE1AFCB00FF955D /* ResponseHandshake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseHandshake.swift; sourceTree = "<group>"; };
-		DECC839C2EE1AFD200FF955D /* RequestHandshake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestHandshake.swift; sourceTree = "<group>"; };
-		DECC839E2EE1AFDF00FF955D /* EphemeralKeyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EphemeralKeyManager.swift; sourceTree = "<group>"; };
-		DECC839F2EE1AFDF00FF955D /* HandshakeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandshakeManager.swift; sourceTree = "<group>"; };
 		DECEC29026CE50A700280603 /* ConfigurationDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationDefaults.swift; sourceTree = "<group>"; };
 		DECEC29226CFF35E00280603 /* LogCodes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogCodes.swift; sourceTree = "<group>"; };
 		DED2AE1B289016E600CDF0FB /* PassResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassResult.swift; sourceTree = "<group>"; };
@@ -178,9 +209,21 @@
 		DEFEC1A82A28C223002899F3 /* PassFlowState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassFlowState.swift; sourceTree = "<group>"; };
 		DEFEC1AA2A28C2DA002899F3 /* PassFlowResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassFlowResult.swift; sourceTree = "<group>"; };
 		DEFEC1AC2A28C37B002899F3 /* PassFlowManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassFlowManager.swift; sourceTree = "<group>"; };
+		DF0B6DE3B0B29CB2A6CA402A /* CredentialManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CredentialManager.swift; sourceTree = "<group>"; };
+		F150316A05991ECCC44A0D75 /* PassFlowPolicy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PassFlowPolicy.swift; sourceTree = "<group>"; };
+		F60F0967753638A7B1D666A3 /* MobilePassCredentialProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobilePassCredentialProvider.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		5A704B98CC06C80A394DD076 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5CD8EB3146D7C10B4D5DACB0 /* Foundation.framework in Frameworks */,
+				31C5706CEEF271FABF1B23E9 /* MobilePassSDK.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DE14A06E25CF4C9200F8B8B3 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -191,12 +234,56 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0EF41043C9FF2F50AB198575 /* Flow */ = {
+			isa = PBXGroup;
+			children = (
+				C8E0591AF1B33BDC894C78A9 /* AppVersion.swift */,
+				0294F703A4D33BF1A9A09A8F /* AttemptFailure.swift */,
+				051D92C288C3572878F4DF55 /* CredentialValidator.swift */,
+				F150316A05991ECCC44A0D75 /* PassFlowPolicy.swift */,
+			);
+			name = Flow;
+			path = Flow;
+			sourceTree = "<group>";
+		};
+		13AF376E56149235F2881E0B /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				4C220F088E2552B5B8194B72 /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		3AC9F2A75AFA44097C1809EA /* MobilePassSDKTests */ = {
+			isa = PBXGroup;
+			children = (
+				A09067C24CE51449F4A736E4 /* PolicyTests.swift */,
+				20F1E18D0F6511CB16C22644 /* ProtocolTests.swift */,
+				7F795791A01663B3E9A40BFE /* RemoteFlowTests.swift */,
+			);
+			name = MobilePassSDKTests;
+			path = MobilePassSDKTests;
+			sourceTree = "<group>";
+		};
+		A20B9208F563072E66CA741C /* Protocol */ = {
+			isa = PBXGroup;
+			children = (
+				3D62755928128787362D9091 /* LegacyChallengeResponse.swift */,
+				103A91C7EC813A31D1176C60 /* ListSeal.swift */,
+				84BBAFCDFD25DE5DCE2F6E4A /* MacBleMessage.swift */,
+				426CAA88D14231C0CD02177E /* MacBleTransfer.swift */,
+			);
+			name = Protocol;
+			path = Protocol;
+			sourceTree = "<group>";
+		};
 		DE14A06725CF4C9100F8B8B3 = {
 			isa = PBXGroup;
 			children = (
 				DE14A07325CF4C9200F8B8B3 /* MobilePassSDK */,
 				DE14A07225CF4C9200F8B8B3 /* Products */,
 				DE14A0A525D121C900F8B8B3 /* Frameworks */,
+				3AC9F2A75AFA44097C1809EA /* MobilePassSDKTests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -204,6 +291,7 @@
 			isa = PBXGroup;
 			children = (
 				DE14A07125CF4C9200F8B8B3 /* MobilePassSDK.framework */,
+				C9EC7057BDE6DB409DCE1B8F /* MobilePassSDKTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -221,6 +309,8 @@
 				DE14A07425CF4C9200F8B8B3 /* MobilePassSDK.h */,
 				DE14A07525CF4C9200F8B8B3 /* Info.plist */,
 				DE14A09925D11C9500F8B8B3 /* MobilePass.swift */,
+				0EF41043C9FF2F50AB198575 /* Flow */,
+				A20B9208F563072E66CA741C /* Protocol */,
 			);
 			path = MobilePassSDK;
 			sourceTree = "<group>";
@@ -228,8 +318,6 @@
 		DE14A09C25D11DB200F8B8B3 /* Manager */ = {
 			isa = PBXGroup;
 			children = (
-				DECC839E2EE1AFDF00FF955D /* EphemeralKeyManager.swift */,
-				DECC839F2EE1AFDF00FF955D /* HandshakeManager.swift */,
 				DE14A09D25D11DCB00F8B8B3 /* CryptoManager.swift */,
 				DE07C72225D181E100BD7021 /* BluetoothManager.swift */,
 				DEF0BFA525D29E7600397D18 /* StorageManager.swift */,
@@ -237,6 +325,8 @@
 				DE57D5AE25DCDE700099D8AB /* LogManager.swift */,
 				DE30E52A25DD182F004CAED2 /* ConfigurationManager.swift */,
 				DEFEC1AC2A28C37B002899F3 /* PassFlowManager.swift */,
+				DF0B6DE3B0B29CB2A6CA402A /* CredentialManager.swift */,
+				8C9C4C39E5248B7AF9D74C59 /* ListStorage.swift */,
 			);
 			path = Manager;
 			sourceTree = "<group>";
@@ -276,6 +366,7 @@
 		DE14A0A525D121C900F8B8B3 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				13AF376E56149235F2881E0B /* iOS */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -283,11 +374,9 @@
 		DE30E53025DD38DC004CAED2 /* Request */ = {
 			isa = PBXGroup;
 			children = (
-				DECC839C2EE1AFD200FF955D /* RequestHandshake.swift */,
 				DE2D2BE42D76F6FB000A0975 /* RequestAnalyticsData.swift */,
 				DE30E53225DD38FD004CAED2 /* RequestPagination.swift */,
 				DE30E53625DD393D004CAED2 /* RequestSetUserData.swift */,
-				DE30E53925DD397F004CAED2 /* RequestAccess.swift */,
 			);
 			path = Request;
 			sourceTree = "<group>";
@@ -295,7 +384,6 @@
 		DE30E53125DD38E4004CAED2 /* Response */ = {
 			isa = PBXGroup;
 			children = (
-				DECC839A2EE1AFCB00FF955D /* ResponseHandshake.swift */,
 				DE30E54125DD3AB3004CAED2 /* ResponsePagination.swift */,
 				DE30E56125DD4565004CAED2 /* ResponseDefault.swift */,
 				DE9089A026B301F200C33845 /* ResponseMessage.swift */,
@@ -350,6 +438,7 @@
 			isa = PBXGroup;
 			children = (
 				DE19DF2425DA345300AB250C /* MobilePassDelegate.swift */,
+				F60F0967753638A7B1D666A3 /* MobilePassCredentialProvider.swift */,
 			);
 			path = Delegate;
 			sourceTree = "<group>";
@@ -373,6 +462,7 @@
 				DEF0BFBA25D2CB7E00397D18 /* BaseService.swift */,
 				DEF0BFC325D2D10D00397D18 /* AccessPointService.swift */,
 				DE30E55E25DD43A4004CAED2 /* DataService.swift */,
+				B7882C50FC8867D0BDA2A945 /* MacRequest.swift */,
 			);
 			path = Service;
 			sourceTree = "<group>";
@@ -400,6 +490,24 @@
 /* End PBXHeadersBuildPhase section */
 
 /* Begin PBXNativeTarget section */
+		683904CB5A93A60E01D7438B /* MobilePassSDKTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 82D406BA77C390EB71864B06 /* Build configuration list for PBXNativeTarget "MobilePassSDKTests" */;
+			buildPhases = (
+				E0FCD9F9F4C20F7924CA041D /* Sources */,
+				5A704B98CC06C80A394DD076 /* Frameworks */,
+				2B9C3F60CC607E27D50A28D3 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AC129E70AB92003B8161A21A /* PBXTargetDependency */,
+			);
+			name = MobilePassSDKTests;
+			productName = MobilePassSDKTests;
+			productReference = C9EC7057BDE6DB409DCE1B8F /* MobilePassSDKTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		DE14A07025CF4C9200F8B8B3 /* MobilePassSDK */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = DE14A07925CF4C9200F8B8B3 /* Build configuration list for PBXNativeTarget "MobilePassSDK" */;
@@ -414,8 +522,6 @@
 			dependencies = (
 			);
 			name = MobilePassSDK;
-			packageProductDependencies = (
-			);
 			productName = MobilePassSDK;
 			productReference = DE14A07125CF4C9200F8B8B3 /* MobilePassSDK.framework */;
 			productType = "com.apple.product-type.framework";
@@ -443,18 +549,24 @@
 				tr,
 			);
 			mainGroup = DE14A06725CF4C9100F8B8B3;
-			packageReferences = (
-			);
 			productRefGroup = DE14A07225CF4C9200F8B8B3 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				DE14A07025CF4C9200F8B8B3 /* MobilePassSDK */,
+				683904CB5A93A60E01D7438B /* MobilePassSDKTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		2B9C3F60CC607E27D50A28D3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DE14A06F25CF4C9200F8B8B3 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -470,7 +582,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				DE57D5AF25DCDE700099D8AB /* LogManager.swift in Sources */,
-				DE30E53A25DD397F004CAED2 /* RequestAccess.swift in Sources */,
 				DEF0BFC425D2D10D00397D18 /* AccessPointService.swift in Sources */,
 				DEF0BFA025D290E300397D18 /* BLEDataParseFormat.swift in Sources */,
 				DEB3116C25EC2FD900DD91AF /* DeviceCapability.swift in Sources */,
@@ -502,8 +613,6 @@
 				DEF0BFB325D2AACA00397D18 /* StorageDataDevice.swift in Sources */,
 				DEF0BF9025D28C7E00397D18 /* PacketHeaders.swift in Sources */,
 				DEFEC1A72A28C175002899F3 /* PassFlowStateCode.swift in Sources */,
-				DECC83A02EE1AFDF00FF955D /* EphemeralKeyManager.swift in Sources */,
-				DECC83A12EE1AFDF00FF955D /* HandshakeManager.swift in Sources */,
 				DE07C72325D181E100BD7021 /* BluetoothManager.swift in Sources */,
 				DEF0BFBB25D2CB7E00397D18 /* BaseService.swift in Sources */,
 				DE45B1A126C97E0400FB8712 /* ResponseAccessPointList.swift in Sources */,
@@ -536,7 +645,6 @@
 				DEDC3C412ED4A55C0010051C /* SDKFlowState.swift in Sources */,
 				DEB3116925EC2FB600DD91AF /* DeviceInRange.swift in Sources */,
 				DE2D2BE52D76F6FB000A0975 /* RequestAnalyticsData.swift in Sources */,
-				DECC839D2EE1AFD200FF955D /* RequestHandshake.swift in Sources */,
 				DE19DF2525DA345300AB250C /* MobilePassDelegate.swift in Sources */,
 				DEF0BF9725D28D3000397D18 /* DataTypes.swift in Sources */,
 				DEF0BF8425D2868500397D18 /* Data+Extensions.swift in Sources */,
@@ -549,14 +657,75 @@
 				DE19DF2D25DA3EB700AB250C /* DelegateManager.swift in Sources */,
 				DEF0BF9D25D28FB100397D18 /* BLEDataContent.swift in Sources */,
 				DE30E53E25DD39F6004CAED2 /* Direction.swift in Sources */,
-				DECC839B2EE1AFCB00FF955D /* ResponseHandshake.swift in Sources */,
 				DE30AAF026CCF42700F015C5 /* QRCodeMatch.swift in Sources */,
+				9C98A58E6C41F199C728862E /* MobilePassCredentialProvider.swift in Sources */,
+				676517472426CECA414DA4EF /* AppVersion.swift in Sources */,
+				7CE61F3BDB9E85C692CAE1BE /* AttemptFailure.swift in Sources */,
+				2E5309BAB75A4182846BF34C /* CredentialValidator.swift in Sources */,
+				FAB1477CC558544D6BDC12E9 /* PassFlowPolicy.swift in Sources */,
+				48D6CB775F08E36A2422D814 /* CredentialManager.swift in Sources */,
+				64C51076145652B777751CE4 /* ListStorage.swift in Sources */,
+				E052E2222C87278356BE6295 /* LegacyChallengeResponse.swift in Sources */,
+				411DF7A6E8EA5929BE01CCED /* ListSeal.swift in Sources */,
+				37CC38A4DA2EC9A5B553CCA7 /* MacBleMessage.swift in Sources */,
+				B5FC6D724029FA511B3EB0E1 /* MacBleTransfer.swift in Sources */,
+				848785C5EEA13422672CA7EF /* MacRequest.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E0FCD9F9F4C20F7924CA041D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1DA07C2F096313C10505B62F /* PolicyTests.swift in Sources */,
+				7F66D5E5167F398FFD025766 /* ProtocolTests.swift in Sources */,
+				467ADF3E75A029924B47F74E /* RemoteFlowTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		AC129E70AB92003B8161A21A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = MobilePassSDK;
+			target = DE14A07025CF4C9200F8B8B3 /* MobilePassSDK */;
+			targetProxy = 22D6132A1BDF8D2D054D852C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		4A005590183155DC93B3A23A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.armongate.MobilePassSDKTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		84BA285B62CF2BA57164C1D8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.armongate.MobilePassSDKTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 		DE14A07725CF4C9200F8B8B3 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -611,7 +780,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -672,7 +841,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
@@ -698,14 +867,14 @@
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
 				INFOPLIST_FILE = MobilePassSDK/Info.plist;
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 					"$(SRCROOT)",
 				);
-				MARKETING_VERSION = "2.3.0";
+				MARKETING_VERSION = 3.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.armongate.MobilePassSDK;
 				PRODUCT_NAME = "$(TARGET_NAME:c99extidentifier)";
 				SKIP_INSTALL = YES;
@@ -730,14 +899,14 @@
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
 				INFOPLIST_FILE = MobilePassSDK/Info.plist;
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 					"$(SRCROOT)",
 				);
-				MARKETING_VERSION = "2.3.0";
+				MARKETING_VERSION = 3.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.armongate.MobilePassSDK;
 				PRODUCT_NAME = "$(TARGET_NAME:c99extidentifier)";
 				SKIP_INSTALL = YES;
@@ -750,6 +919,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		82D406BA77C390EB71864B06 /* Build configuration list for PBXNativeTarget "MobilePassSDKTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				84BA285B62CF2BA57164C1D8 /* Release */,
+				4A005590183155DC93B3A23A /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		DE14A06B25CF4C9100F8B8B3 /* Build configuration list for PBXProject "MobilePassSDK" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

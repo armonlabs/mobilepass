@@ -36,6 +36,11 @@ struct PacketHeaders {
             static let MACFIT_CHALLENGE_WITH_RESULTCODE     = 0x08
             /// Extended challenge result, answered only to MACFIT_CHALLENGE_WITH_RESULTCODE
             static let CHALLENGE_RESULT_WITH_CODE           = 0x09
+            /// First message of the Mac+ flow, sent only when the device declares MAC_PLUS
+            static let MAC_PLUS_START                       = 0x0A
+            static let MAC_PLUS_CHUNK                       = 0x0B
+            /// Result of the Mac+ flow
+            static let MAC_PLUS_RESULT                      = 0x0C
         }
         /**
          * Capability bits appended to the public key challenge by newer firmware.
@@ -46,6 +51,7 @@ struct PacketHeaders {
          */
         enum CAPABILITY {
             static let RESULT_CODE = 0x01
+            static let MAC_PLUS    = 0x02
         }
         enum FAILURE_REASON {
             static let NOACCESSRIGHT                = 0x01

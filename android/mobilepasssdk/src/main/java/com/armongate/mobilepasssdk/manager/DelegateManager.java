@@ -16,7 +16,6 @@ import com.armongate.mobilepasssdk.model.PassFlowResult;
 import com.armongate.mobilepasssdk.model.PassFlowState;
 import com.armongate.mobilepasssdk.model.request.RequestAnalyticsData;
 import com.armongate.mobilepasssdk.service.AnalyticsService;
-import com.armongate.mobilepasssdk.service.BaseService;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -85,10 +84,10 @@ public class DelegateManager {
     }
 
     public void onCompleted(int resultCode, Boolean isRemoteAccess, Integer direction, String clubId, String clubName, String message) {
-        this.onCompleted(resultCode, isRemoteAccess, direction, clubId, clubName, message, null);
+        this.onCompleted(resultCode, isRemoteAccess, direction, clubId, clubName, message, null, null);
     }
 
-    public void onCompleted(int resultCode, Boolean isRemoteAccess, Integer direction, String clubId, String clubName, String message, String code) {
+    public void onCompleted(int resultCode, Boolean isRemoteAccess, Integer direction, String clubId, String clubName, String message, String code, Integer httpStatus) {
         if (mCurrentMobilePassDelegate != null) {
             PassFlowResult result = new PassFlowResult(
                             resultCode,
@@ -97,7 +96,8 @@ public class DelegateManager {
                             clubName,
                     PassFlowManager.getInstance().getStates(),
                     message,
-                    code);
+                    code,
+                    httpStatus);
 
             mCurrentMobilePassDelegate.onPassFlowStateChanged(
                 PassFlowStateUpdate.completed(result)
@@ -208,12 +208,6 @@ public class DelegateManager {
             analyticsSteps
         );
 
-        new AnalyticsService().sendAnalytics(ConfigurationManager.getInstance().getCurrentContext(), request, new BaseService.ServiceResultListener() {
-            @Override
-            public void onCompleted(Object result) {}
-
-            @Override
-            public void onError(int statusCode, String message) {}
-        });
+        new AnalyticsService().sendAnalytics(ConfigurationManager.getInstance().getCurrentContext(), request);
     }
 }

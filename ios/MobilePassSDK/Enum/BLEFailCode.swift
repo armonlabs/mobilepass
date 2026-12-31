@@ -18,5 +18,6 @@ public enum BLEFailCode: Int, Codable {
     case BenefitsNotAllowedClub         = 43
     case BenefitsUnknownError           = 44
     case BenefitsInvalidInstallationId  = 45
+    case BenefitsBlockedCard            = 46
     case DeviceError                    = 90
 }

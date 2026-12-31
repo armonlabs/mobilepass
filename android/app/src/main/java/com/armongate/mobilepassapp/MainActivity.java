@@ -10,6 +10,8 @@ import android.widget.Toast;
 
 import com.armongate.mobilepasssdk.MobilePass;
 import com.armongate.mobilepasssdk.constant.LogLevel;
+import com.armongate.mobilepasssdk.delegate.MobilePassCredentialCallback;
+import com.armongate.mobilepasssdk.delegate.MobilePassCredentialProvider;
 import com.armongate.mobilepasssdk.delegate.MobilePassDelegate;
 import com.armongate.mobilepasssdk.enums.PassFlowStateUpdate;
 import com.armongate.mobilepasssdk.enums.QRCodeErrorType;
@@ -17,6 +19,7 @@ import com.armongate.mobilepasssdk.enums.QRCodesSyncState;
 import com.armongate.mobilepasssdk.model.Configuration;
 import com.armongate.mobilepasssdk.model.LocationRequirement;
 import com.armongate.mobilepasssdk.model.LogItem;
+import com.armongate.mobilepasssdk.model.MobilePassRequest;
 import com.armongate.mobilepasssdk.model.PassFlowResult;
 import com.armongate.mobilepasssdk.model.PassFlowState;
 import com.armongate.mobilepasssdk.model.QRCodeProcessResult;
@@ -39,7 +42,18 @@ public class MainActivity extends AppCompatActivity implements MobilePassDelegat
             Toast.makeText(this, "Üye numaranızı giriniz", Toast.LENGTH_SHORT).show();
         } else {
             Configuration config = new Configuration();
-            config.apiKey = "aaaaaaaa";
+            // A real app returns the member token and a signature made with its device key
+            config.credentialProvider = new MobilePassCredentialProvider() {
+                @Override
+                public void getHeaders(MobilePassRequest request, MobilePassCredentialCallback callback) {
+                    callback.onError(new Exception("Sample app has no member login"));
+                }
+
+                @Override
+                public void getBluetoothFields(MobilePassRequest request, MobilePassCredentialCallback callback) {
+                    callback.onError(new Exception("Sample app has no member login"));
+                }
+            };
             config.memberId = txtMemberId.getText().toString();
             config.barcode = "3453645646546";
             config.installationId = "abc";

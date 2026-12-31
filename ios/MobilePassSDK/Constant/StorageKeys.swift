@@ -15,6 +15,8 @@ struct StorageKeys {
     static let LIST_QRCODES                 = "armon_mobilepass_sdk_list_qrcodes"
     static let LIST_ACCESSPOINTS            = "armon_mobilepass_sdk_list_accesspoints"
     static let LIST_SYNC_DATE               = "armon_mobilepass_sdk_list_sync_date"
+    static let LIST_SEAL                    = "armon_mobilepass_sdk_list_seal"
+    static let LIST_SEAL_KEY                = "armon_mobilepass_sdk_list_seal_key"
     static let LIST_VERSION                 = "armon_mobilepass_sdk_list_version"
     static let FLAG_CONFIGURATION_ACTIVE    = "armon_mobilepass_sdk_config_active";
     static let ANALYTICS_QUEUE              = "armon_mobilepass_sdk_analytics_queue";

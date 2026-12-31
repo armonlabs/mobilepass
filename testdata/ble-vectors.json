@@ -1,0 +1,87 @@
+{
+  "macPlus": {
+    "comment": "Section 9 of SDK_MAC_BLE_PROTOCOL.md. employeeProof is not in the document; it was computed separately with Node.",
+    "plaintext": "{\"example\":true}",
+    "challenge": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "devicePrivateKey": "2783e4b9e0d1dc4faacfd281b5cd1cef2668a576e47798718a6a8f749b3c27d8",
+    "devicePublicKey": "0485a014767be45db241ad5c9664b96065084e28c2ea294277c8632372d4d44a8506ed75c4d18dda4475b61b6de369c2200618c14884e11b961d4a3994914aa74a",
+    "ephemeralPrivateKey": "786641514838630081115c89eb3768b3235ea75aa868478f7cb34245fb2bbc82",
+    "ephemeralPublicKey": "04fb0f5c27b409df302ec129d461c3276f53e58575cbc7a9694136cde9137981cc6045049dda421034b64e83e2602c3b2ae5eabdeb75fd46dc34403dc9e1ae8a5f",
+    "sharedSecret": "98542c8e6d1742ef93eda3aa51ddeea6c30a98a006b5323968729155076bf392",
+    "encryptionKey": "ad81a302dad5ae0090579e62f73335f3f78b99d681f9f101e25bece7efab0974",
+    "macKey": "3b943b9ba525fb3d9d9eac4dd0affc6c1174319c5b69d3f7d464bef5e0468df8",
+    "iv": "e139404fe64e7c1f02d197fdbd8976f3",
+    "platform": "f1",
+    "start": "010af10100010203004004fb0f5c27b409df302ec129d461c3276f53e58575cbc7a9694136cde9137981cc6045049dda421034b64e83e2602c3b2ae5eabdeb75fd46dc34403dc9e1ae8a5f",
+    "chunk": "010b00010203002585912297afc4a29ec987187ebc498d440e755059fd18b1b5c99af761670475e4aeeecea68ada2c95c5649bd546254ad4aa2afd7700a9c26160631b4a8cb94f",
+    "requestId": "0b0f7a52-7a6e-4b7f-8a52-1c1f6b0a9d10",
+    "qrCodeId": "766D6C5A-3b1e-4c8f-9a52-0d7e4b6f1c23",
+    "employeeProof": "m7fDZmhMN3D0hObKvXrBLBomqu6/VCdbKiHxvyxbSjc="
+  },
+  "legacy": {
+    "comment": "Packets captured from SDK 2.3.0 before the Mac+ change. The member key is macPlus.ephemeralPrivateKey, the device key macPlus.devicePublicKey.",
+    "challenge": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "iv": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "memberId": "123456",
+    "hardwareId": "HW-0001",
+    "direction": 2,
+    "relayNumber": 3,
+    "qrCodeId": "766D6C5A-3b1e-4c8f-9a52-0d7e4b6f1c23",
+    "cases": [
+      {
+        "name": "05",
+        "barcode": "",
+        "installationId": "inst-1",
+        "supportsResultCode": false,
+        "language": "tr",
+        "android": "0105f03132333435360000000000000000000048572d3030303100000000000000000023d53a652a2a68de1dbb6c827ea5ec7884c079da2fec96cf0f7582ccb891c0010c7c40613c12759e80e9045009a654956e",
+        "ios": "0105f13132333435360000000000000000000048572d3030303100000000000000000023e990339fa75ecab931c503f8d8d67aaf5b860b6cb1e19897982660fe244ad74d"
+      },
+      {
+        "name": "06",
+        "barcode": "9876543210",
+        "installationId": "",
+        "supportsResultCode": false,
+        "language": "tr",
+        "android": "0106f03132333435360000000000000000000039383736353433323130000000000000766d6c5a3b1e4c8f9a520d7e4b6f1c2300d53a652a2a68de1dbb6c827ea5ec7884c079da2fec96cf0f7582ccb891c0010c7c40613c12759e80e9045009a654956e",
+        "ios": "0106f13132333435360000000000000000000039383736353433323130000000000000766d6c5a3b1e4c8f9a520d7e4b6f1c2300e990339fa75ecab931c503f8d8d67aaf5b860b6cb1e19897982660fe244ad74d"
+      },
+      {
+        "name": "07",
+        "barcode": "9876543210",
+        "installationId": "inst-1",
+        "supportsResultCode": false,
+        "language": "en",
+        "android": "0107f03132333435360000000000000000000039383736353433323130000000000000766d6c5a3b1e4c8f9a520d7e4b6f1c230106696e73742d31d53a652a2a68de1dbb6c827ea5ec7884c079da2fec96cf0f7582ccb891c0010c7c40613c12759e80e9045009a654956e",
+        "ios": "0107f13132333435360000000000000000000039383736353433323130000000000000766d6c5a3b1e4c8f9a520d7e4b6f1c230106696e73742d31e990339fa75ecab931c503f8d8d67aaf5b860b6cb1e19897982660fe244ad74d"
+      },
+      {
+        "name": "08",
+        "barcode": "9876543210",
+        "installationId": "inst-1",
+        "supportsResultCode": true,
+        "language": "tr",
+        "android": "0108f03132333435360000000000000000000039383736353433323130000000000000766d6c5a3b1e4c8f9a520d7e4b6f1c230006696e73742d31d53a652a2a68de1dbb6c827ea5ec7884c079da2fec96cf0f7582ccb891c0010c7c40613c12759e80e9045009a654956e",
+        "ios": "0108f13132333435360000000000000000000039383736353433323130000000000000766d6c5a3b1e4c8f9a520d7e4b6f1c230006696e73742d31e990339fa75ecab931c503f8d8d67aaf5b860b6cb1e19897982660fe244ad74d"
+      },
+      {
+        "name": "08empty",
+        "barcode": "9876543210",
+        "installationId": "",
+        "supportsResultCode": true,
+        "language": "en",
+        "android": "0108f03132333435360000000000000000000039383736353433323130000000000000766d6c5a3b1e4c8f9a520d7e4b6f1c230100d53a652a2a68de1dbb6c827ea5ec7884c079da2fec96cf0f7582ccb891c0010c7c40613c12759e80e9045009a654956e",
+        "ios": "0108f13132333435360000000000000000000039383736353433323130000000000000766d6c5a3b1e4c8f9a520d7e4b6f1c230100e990339fa75ecab931c503f8d8d67aaf5b860b6cb1e19897982660fe244ad74d"
+      },
+      {
+        "name": "05cap",
+        "barcode": "",
+        "installationId": "inst-1",
+        "supportsResultCode": true,
+        "language": "en",
+        "android": "0105f03132333435360000000000000000000048572d3030303100000000000000000023d53a652a2a68de1dbb6c827ea5ec7884c079da2fec96cf0f7582ccb891c0010c7c40613c12759e80e9045009a654956e",
+        "ios": "0105f13132333435360000000000000000000048572d3030303100000000000000000023e990339fa75ecab931c503f8d8d67aaf5b860b6cb1e19897982660fe244ad74d"
+      }
+    ]
+  }
+}

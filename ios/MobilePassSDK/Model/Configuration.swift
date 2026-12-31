@@ -8,8 +8,12 @@
 import Foundation
 
 public class Configuration {
-    /** API key for SDK authentication - Each authorized application receives a unique key */
-    var apiKey: String
+    /**
+     Provides the member token and signature of each request.
+     
+     The SDK keeps a strong reference, prefer an object that does not hold a view controller.
+     */
+    var credentialProvider: MobilePassCredentialProvider
     
     /** Member id that will be used for validation to pass */
     var memberId: String
@@ -20,13 +24,13 @@ public class Configuration {
     /** Application installation id for identifying unique installation */
     var installationId: String?
     
-    /** URL of server that communicate between SDK, devices and validation server */
+    /** Root address of the Mac+ API, e.g. https://api.macfit.com */
     var serverUrl: String
     
     /** Language code to localize texts [tr | en] */
     var language: String?
         
-    /** Bluetooth connection timeout in seconds, default 5 seconds */
+    /** Bluetooth connection timeout in seconds, default 10 seconds */
     var connectionTimeout: Int?
     
     /** Location verification timeout in seconds (for remote access with location requirement), default 30 seconds */
@@ -48,9 +52,9 @@ public class Configuration {
     var delegate: MobilePassDelegate?
     
     
-    public init(apiKey: String,
-                memberId: String,
+    public init(memberId: String,
                 serverUrl: String,
+                credentialProvider: MobilePassCredentialProvider,
                 barcode: String?,
                 installationId: String?,
                 language: String?,
@@ -59,7 +63,7 @@ public class Configuration {
                 continueWithoutBLE: Bool?,
                 logLevel: LogLevel? = nil,
                 delegate: MobilePassDelegate? = nil) {
-        self.apiKey                         = apiKey
+        self.credentialProvider             = credentialProvider
         self.memberId                       = memberId
         self.barcode                        = barcode
         self.installationId                 = installationId
@@ -73,8 +77,13 @@ public class Configuration {
     }
     
     public func getLog() -> String {
-        let maskedKey = apiKey.count > 8 ? String(apiKey.prefix(8)) + "..." : apiKey
-        return "ApiKey: \(maskedKey) | MemberId: \(memberId ) | Barcode: \(barcode ?? "-") | InstallationId: \(installationId ?? "-") | ContinueWithoutBLE: \((continueWithoutBLE ?? ConfigurationDefaults.ContinueWithoutBLE).description) | BLEConnectionTimeout: \((connectionTimeout ?? ConfigurationDefaults.BLEConnectionTimeout).description)";
+        // Member details are not written to the logs
+        return "ServerUrl: \(serverUrl)"
+            + " | MemberId: \(memberId.isEmpty ? "Empty" : "Set")"
+            + " | Barcode: \(barcode?.isEmpty == false ? "Set" : "Empty")"
+            + " | InstallationId: \(installationId?.isEmpty == false ? "Set" : "Empty")"
+            + " | ContinueWithoutBLE: \(continueWithoutBLE ?? ConfigurationDefaults.ContinueWithoutBLE)"
+            + " | BLEConnectionTimeout: \(connectionTimeout ?? ConfigurationDefaults.BLEConnectionTimeout)"
     }
     
 }

@@ -81,7 +81,10 @@ public class LogManager {
 
         // Apply log level filtering to both console and delegate
         if (type >= ConfigurationManager.getInstance().getLogLevel()) {
-            Log.i(LOG_TAG, prefix + " | " + message);
+            String line = prefix + " | " + message + (code != null ? " (" + code + ")" : "");
+
+            // Some vendors drop the debug and verbose priorities, so nothing is written below info
+            Log.println(type == LogLevel.ERROR ? Log.ERROR : type == LogLevel.WARN ? Log.WARN : Log.INFO, LOG_TAG, line);
             DelegateManager.getInstance().onLogItemCreated(new LogItem(type, code, message));
         }
     }

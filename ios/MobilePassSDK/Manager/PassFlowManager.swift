@@ -29,6 +29,12 @@ class PassFlowManager: NSObject {
         BluetoothManager.shared.onBleStateChanged = { [weak self] capability in
             guard let self = self else { return }
             
+            if self.isWaitingForBLEState {
+                self.isWaitingForBLEState = false
+                self.executeBluetooth()
+                return
+            }
+            
             // If we were waiting for BLE to be enabled, and now it is enabled
             if self.isWaitingForBLEEnabled && capability.enabled {
                 LogManager.shared.info(message: "Bluetooth enabled - retrying Bluetooth execution")
@@ -55,9 +61,13 @@ class PassFlowManager: NSObject {
     private var bleTimeoutTimer: Timer? = nil
     private var locationTimeoutTimer: Timer? = nil
     private var bleScanSessionId: UUID? = nil
+    private var flowId: UUID? = nil // Changes with every flow, late answers of the previous ones are ignored
     private var isWaitingForBLEEnabled: Bool = false
+    private var isWaitingForBLEState: Bool = false
+    /// Normally takes a few milliseconds
+    private let bleStateTimeout: TimeInterval = 1
     private var lastFailureMessage: String? = nil // Store failure message from BLE or remote access
-    private var lastFailureCode: String? = nil // Store failure result code from BLE or remote access
+    private var lastAnswer: AttemptFailure? = nil // Last failure that has a code or an HTTP status
     
     // All state codes are now user-facing - no ignore list needed
     
@@ -75,12 +85,9 @@ class PassFlowManager: NSObject {
         self.actionCurrent = ""
         
         self.lastFailureMessage = nil
-        self.lastFailureCode = nil
+        self.lastAnswer = nil
 
-        cancelBLETimeout()
-        cancelLocationTimeout()
-        bleScanSessionId = nil // Invalidate session
-        isWaitingForBLEEnabled = false // Reset BLE waiting flag
+        closeFlow()
     }
     
     func cancelFlow() {
@@ -112,6 +119,36 @@ class PassFlowManager: NSObject {
             direction: direction,
             clubId: clubId,
             clubName: clubName
+        )
+    }
+    
+    /// Nothing that belongs to the current flow can change the result after this point
+    private func closeFlow() {
+        cancelBLETimeout()
+        cancelLocationTimeout()
+        
+        flowId = nil
+        bleScanSessionId = nil
+        isWaitingForBLEEnabled = false
+        isWaitingForBLEState = false
+        currentState = .idle
+        BluetoothManager.shared.onConnectionStateChanged = nil
+    }
+    
+    private func completeFlow(_ resultCode: PassFlowResultCode, isRemoteAccess: Bool, message: String? = nil, code: String? = nil, httpStatus: Int? = nil) {
+        LogManager.shared.info(message: "Pass flow is completed, result: \(resultCode.rawValue), method: \(isRemoteAccess ? "Remote" : "Bluetooth"), code: \(code ?? "None"), status: \(httpStatus.map { "\($0)" } ?? "None")")
+        
+        closeFlow()
+        
+        DelegateManager.shared.onCompleted(
+            resultCode: resultCode.rawValue,
+            isRemoteAccess: isRemoteAccess,
+            direction: activeQRCodeContent?.qrCode?.d,
+            clubId: activeQRCodeContent?.clubInfo?.i,
+            clubName: activeQRCodeContent?.clubInfo?.n,
+            message: message,
+            code: code,
+            httpStatus: httpStatus
         )
     }
     
@@ -176,7 +213,7 @@ class PassFlowManager: NSObject {
         
         // Step 0: Add current states
         if (!ConfigurationManager.shared.isMemberIdValid()) {
-            addToStates(state: .DATA_INVALID_MEMBER_ID, data: ConfigurationManager.shared.getMemberId())
+            addToStates(state: .DATA_INVALID_MEMBER_ID)
         }
         
         addToStates(state: ConfigurationManager.shared.getQRCodeListState(), data: "QR Codes Count: \(ConfigurationManager.shared.getQRCodesCount().description)")
@@ -198,8 +235,9 @@ class PassFlowManager: NSObject {
         let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
         
         guard let match = regex?.firstMatch(in: data, options: [], range: NSRange(location: 0, length: data.utf16.count)) else {
-            addToStates(state: .QRCODE_INVALID_FORMAT, data: data)
-            LogManager.shared.warn(message: "QR code has invalid format: \(data)", code: LogCodes.PASSFLOW_QRCODE_READER_INVALID_FORMAT)
+            // Any code can be scanned, its content does not belong to logs or analytics
+            addToStates(state: .QRCODE_INVALID_FORMAT)
+            LogManager.shared.warn(message: "QR code has invalid format", code: LogCodes.PASSFLOW_QRCODE_READER_INVALID_FORMAT)
             
             // Complete flow with failure
             DelegateManager.shared.onCompleted(resultCode: PassFlowResultCode.FAIL.rawValue, isRemoteAccess: false, direction: nil, clubId: nil, clubName: nil)
@@ -234,7 +272,7 @@ class PassFlowManager: NSObject {
         guard let content = foundContent else {
             // QR code has valid format but not found in authorized list
             addToStates(state: .QRCODE_NO_MATCH, data: qrCodeContent)
-            LogManager.shared.warn(message: "QR code not found in authorized list", code: LogCodes.PASSFLOW_QRCODE_READER_NO_MATCHING)
+            LogManager.shared.warn(message: "QR code not found in authorized list: \(qrCodeContent)", code: LogCodes.PASSFLOW_QRCODE_READER_NO_MATCHING)
             
             // Complete flow with failure
             DelegateManager.shared.onCompleted(resultCode: PassFlowResultCode.FAIL.rawValue, isRemoteAccess: false, direction: nil, clubId: nil, clubName: nil)
@@ -246,7 +284,7 @@ class PassFlowManager: NSObject {
         guard content.valid else {
             // QR code found but has invalid/incomplete configuration
             addToStates(state: .QRCODE_CONTENT_INVALID, data: qrCodeContent)
-            LogManager.shared.warn(message: "QR code configuration is invalid or incomplete", code: LogCodes.PASSFLOW_EMPTY_QRCODE_CONTENT)
+            LogManager.shared.warn(message: "QR code configuration is invalid or incomplete: \(qrCodeContent)", code: LogCodes.PASSFLOW_EMPTY_QRCODE_CONTENT)
             
             // Complete flow with failure
             DelegateManager.shared.onCompleted(resultCode: PassFlowResultCode.FAIL.rawValue, isRemoteAccess: false, direction: content.qrCode?.d, clubId: content.clubInfo?.i, clubName: content.clubInfo?.n)
@@ -254,7 +292,7 @@ class PassFlowManager: NSObject {
             return QRCodeProcessResult(isValid: false, errorType: .invalidFormat)
         }
         
-        LogManager.shared.info(message: "QR code content validated successfully")
+        LogManager.shared.info(message: "QR code content validated successfully, id: \(content.qrCode?.i ?? "None"), direction: \(content.qrCode?.d.map { "\($0)" } ?? "None")")
         addToStates(state: .QRCODE_FOUND)
         
         // Store QR data
@@ -262,6 +300,7 @@ class PassFlowManager: NSObject {
         
         // Store active content
         self.activeQRCodeContent = content
+        self.flowId = UUID()
         
         // Build action list based on trigger type
         buildActionList(qrCodeContent: content)
@@ -404,18 +443,7 @@ class PassFlowManager: NSObject {
                     if case .awaitingLocationVerification = self.currentState {
                         LogManager.shared.warn(message: "Location verification timeout (\(Int(timeout))s) - user did not verify location")
                         
-                        // Clear delegate to stop receiving BLE callbacks (scan may not be active)
-                        BluetoothManager.shared.onConnectionStateChanged = nil
-                        self.bleScanSessionId = nil
-                        
-                        // Complete flow as failed
-                        DelegateManager.shared.onCompleted(
-                            resultCode: PassFlowResultCode.FAIL_LOCATION_TIMEOUT.rawValue,
-                            isRemoteAccess: true,
-                            direction: self.activeQRCodeContent?.qrCode?.d,
-                            clubId: self.activeQRCodeContent?.clubInfo?.i,
-                            clubName: self.activeQRCodeContent?.clubInfo?.n
-                        )
+                        self.completeFlow(.FAIL_LOCATION_TIMEOUT, isRemoteAccess: true)
                     }
                 }
                 
@@ -432,58 +460,86 @@ class PassFlowManager: NSObject {
         }
     }
     
-    private func executeBluetooth() {
+    /// Bluetooth looks disabled until iOS reports its state for the first time
+    private func waitForBluetoothState() {
+        LogManager.shared.info(message: "Waiting for the state of Bluetooth")
+        isWaitingForBLEState = true
+        
+        let currentFlowId = flowId
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + bleStateTimeout) { [weak self] in
+            guard let self = self, self.isWaitingForBLEState, self.flowId == currentFlowId else { return }
+            
+            LogManager.shared.warn(message: "State of Bluetooth is not reported in time")
+            self.isWaitingForBLEState = false
+            self.executeBluetooth(needsState: false)
+        }
+    }
+    
+    private func executeBluetooth(needsState: Bool = true) {
         guard let content = activeQRCodeContent,
               let terminals = content.terminals,
               !terminals.isEmpty else {
             LogManager.shared.error(message: "Missing required data for Bluetooth execution")
-            fallbackOrFail()
+            onAttemptFailed(.notSent, message: nil, isRemoteAccess: false)
             return
         }
         
         guard let qrCode = content.qrCode else {
             LogManager.shared.error(message: "QR code data is missing")
-            fallbackOrFail()
+            onAttemptFailed(.notSent, message: nil, isRemoteAccess: false)
             return
         }
         
         // Validate QR code ID
         guard let qrCodeId = qrCode.i, !qrCodeId.isEmpty else {
             LogManager.shared.warn(message: "QR code ID is empty")
-            fallbackOrFail()
+            onAttemptFailed(.notSent, message: nil, isRemoteAccess: false)
             return
         }
         
         // Validate direction
         guard let direction = qrCode.d else {
             LogManager.shared.warn(message: "Direction is empty")
-            fallbackOrFail()
+            onAttemptFailed(.notSent, message: nil, isRemoteAccess: false)
             return
         }
         
         // Validate hardware ID
         guard let hardwareId = qrCode.h, !hardwareId.isEmpty else {
             LogManager.shared.warn(message: "Hardware ID is empty")
-            fallbackOrFail()
+            onAttemptFailed(.notSent, message: nil, isRemoteAccess: false)
             return
         }
         
         // Validate relay number
         guard let relayNumber = qrCode.r else {
             LogManager.shared.warn(message: "Relay number is empty")
-            fallbackOrFail()
+            onAttemptFailed(.notSent, message: nil, isRemoteAccess: false)
             return
         }
         
         // Check authorization status without creating CBCentralManager (avoids triggering iOS permission popup)
         if !BluetoothManager.shared.isPermissionDetermined() {
-            LogManager.shared.info(message: "Bluetooth permission not yet requested - skipping BLE silently")
-            executeNextAction()
+            if actionList.isEmpty {
+                // There is nothing to skip to, the app has to ask for the permission
+                LogManager.shared.warn(message: "Bluetooth permission not yet requested and there is no other method - completing flow")
+                DelegateManager.shared.needPermission(type: .NEED_PERMISSION_BLUETOOTH)
+                completeFlow(.FAIL_PERMISSION, isRemoteAccess: false)
+            } else {
+                LogManager.shared.info(message: "Bluetooth permission not yet requested - skipping BLE silently")
+                executeNextAction()
+            }
             return
         }
 
         // Initialize BLE stack now that we know authorization state (lazy init — was previously done at SDK init)
         BluetoothManager.shared.setReady()
+        
+        if needsState && !BluetoothManager.shared.isStateKnown {
+            waitForBluetoothState()
+            return
+        }
 
         // Check Bluetooth authorization and enabled state
         let bleState = BluetoothManager.shared.getCurrentState()
@@ -510,13 +566,7 @@ class PassFlowManager: NSObject {
                 DelegateManager.shared.needPermission(type: .NEED_PERMISSION_BLUETOOTH)
                 
                 // Complete flow as failed - user needs to grant permission and scan QR again
-                DelegateManager.shared.onCompleted(
-                    resultCode: PassFlowResultCode.FAIL_PERMISSION.rawValue,
-                    isRemoteAccess: false,
-                    direction: content.qrCode?.d,
-                    clubId: content.clubInfo?.i,
-                    clubName: content.clubInfo?.n
-                )
+                completeFlow(.FAIL_PERMISSION, isRemoteAccess: false)
             }
             return
         }
@@ -551,7 +601,7 @@ class PassFlowManager: NSObject {
         let barcodeId = ConfigurationManager.shared.getBarcodeId()
         let language = ConfigurationManager.shared.getLanguage()
         
-        let configuration = BLEScanConfiguration(
+        var configuration = BLEScanConfiguration(
             devices: terminals,
             userId: memberId,
             userBarcode: barcodeId,
@@ -563,6 +613,9 @@ class PassFlowManager: NSObject {
             // the server answer in the same language
             language: Language.normalized(language)
         )
+        
+        // Asked before the device is found, so that the member does not wait for it later
+        configuration.credentials = MacRequest.bluetoothAccess(qrCodeId: qrCodeId).map { PendingCredentials(request: $0) }
         
         // Create unique session ID for this scan to prevent race conditions
         let sessionId = UUID()
@@ -579,53 +632,24 @@ class PassFlowManager: NSObject {
             }
             
             switch status.state {
-            case .connected:
-                // Invalidate session FIRST to prevent duplicate terminal events
-                self.bleScanSessionId = nil
-                BluetoothManager.shared.onConnectionStateChanged = nil
-                
-                // Bluetooth success! Cancel timeout and stop scan
+            case .macPlusStarted:
+                // Transfer and result have their own time limits
                 self.cancelBLETimeout()
+                
+            case .connected:
                 BluetoothManager.shared.stopScan(disconnect: false) // Don't disconnect - already connected
                 
                 LogManager.shared.info(message: "Bluetooth connection successful with code: \(status.resultCode ?? "None")")
-                addToStates(state: .RUN_ACTION_BLUETOOTH_PASS_SUCCEED, data: status.resultCode)
+                self.addToStates(state: .RUN_ACTION_BLUETOOTH_PASS_SUCCEED, data: status.resultCode)
                 
                 // A path that succeeded owns the result; the other path's code,
-                // if any, is discarded. The device sends no text on success yet,
-                // so message is nil until the firmware starts sending one.
-                DelegateManager.shared.onCompleted(
-                    resultCode: PassFlowResultCode.SUCCESS.rawValue,
-                    isRemoteAccess: false,
-                    direction: content.qrCode?.d != nil ? content.qrCode!.d! : nil,
-                    clubId: content.clubInfo?.i,
-                    clubName: content.clubInfo?.n,
-                    message: status.message,
-                    code: status.resultCode
-                )
-
+                // if any, is discarded
+                self.completeFlow(.SUCCESS, isRemoteAccess: false, message: status.message, code: status.resultCode, httpStatus: status.httpStatus)
+                
             case .failed, .notFound:
                 // Invalidate session FIRST to prevent duplicate terminal events
-                self.bleScanSessionId = nil
-                BluetoothManager.shared.onConnectionStateChanged = nil
-                
-                // Bluetooth failed - cancel timeout and stop scan immediately
-                self.cancelBLETimeout()
-                BluetoothManager.shared.stopScan(disconnect: true)
-                
-                // Store failure message and result code for potential use in
-                // onCompleted. The last attempted path owns the code, but a path
-                // that produced none must not erase the code of an earlier one:
-                // on a RemoteThenBluetooth flow against older firmware the remote
-                // code is the only one there is.
-                self.lastFailureMessage = status.message
-                self.lastFailureCode = status.resultCode ?? self.lastFailureCode
-
-                LogManager.shared.warn(message: "Bluetooth connection failed: \(status.message ?? "Unknown error") (code: \(status.resultCode ?? "None"))")
-                self.addToStates(state: .RUN_ACTION_BLUETOOTH_CONNECTION_FAILED, data: status.message)
-                
-                // Try next action or fail
-                self.fallbackOrFail()
+                self.stopBluetoothAttempt()
+                self.onBluetoothFailed(status)
                 
             case .connecting:
                 LogManager.shared.debug(message: "Bluetooth connecting...")
@@ -653,11 +677,10 @@ class PassFlowManager: NSObject {
             LogManager.shared.warn(message: "Bluetooth scan timeout (\(timeout)s) - no device found")
             self.addToStates(state: .RUN_ACTION_BLUETOOTH_TIMEOUT)
             
-            // Stop scanning
-            BluetoothManager.shared.stopScan(disconnect: true)
+            self.stopBluetoothAttempt()
             
             // Try next action or fail
-            self.fallbackOrFail()
+            self.onAttemptFailed(.notSent, message: nil, isRemoteAccess: false)
         }
         
         BluetoothManager.shared.startScan(configuration: configuration)
@@ -665,122 +688,116 @@ class PassFlowManager: NSObject {
     
     // MARK: Helper Methods
     
-    /**
-     * Try fallback action or complete with failure
-     * Matches Android implementation but adapted for iOS
-     */
-    private func fallbackOrFail() {
-        if !actionList.isEmpty {
-            LogManager.shared.info(message: "Trying next action")
+    private func stopBluetoothAttempt() {
+        bleScanSessionId = nil
+        cancelBLETimeout()
+        BluetoothManager.shared.onConnectionStateChanged = nil
+        BluetoothManager.shared.stopScan(disconnect: true)
+    }
+    
+    private func onBluetoothFailed(_ status: DeviceConnectionStatus) {
+        let failure = status.failure
+        
+        LogManager.shared.warn(message: "Bluetooth connection failed: \(failure)")
+        
+        switch failure {
+        case .resultUnknown:
+            addToStates(state: .RUN_ACTION_BLUETOOTH_RESULT_UNKNOWN)
+        case .credentialsUnavailable:
+            addToStates(state: .RUN_ACTION_CREDENTIALS_UNAVAILABLE)
+        case .deviceRejected(let code, _):
+            addToStates(state: .RUN_ACTION_BLUETOOTH_CONNECTION_FAILED, data: code)
+        default:
+            addToStates(state: .RUN_ACTION_BLUETOOTH_CONNECTION_FAILED, data: status.message)
+        }
+        
+        onAttemptFailed(failure, message: status.message, isRemoteAccess: false)
+    }
+    
+    /// Continue with the other method or complete the flow
+    private func onAttemptFailed(_ failure: AttemptFailure, message: String?, isRemoteAccess: Bool) {
+        // The last attempted path owns the code and the status, but a path that
+        // produced none must not erase the ones of an earlier path
+        lastFailureMessage = message
+        
+        if failure.code != nil || failure.httpStatus != nil {
+            lastAnswer = failure
+        }
+        
+        if !actionList.isEmpty && PassFlowPolicy.canTryOtherMethod(after: failure) {
+            LogManager.shared.info(message: "Attempt has failed (\(failure)), trying next action")
             executeNextAction()
+            return
+        }
+        
+        LogManager.shared.info(message: "Attempt has failed (\(failure)), flow is completed")
+        
+        let resultCode = PassFlowPolicy.resultCode(for: failure)
+        
+        if resultCode == .FAIL {
+            completeFlow(resultCode, isRemoteAccess: isRemoteAccess, message: lastFailureMessage, code: lastAnswer?.code, httpStatus: lastAnswer?.httpStatus)
         } else {
-            LogManager.shared.info(message: "No fallback action available")
-            
-            // Clear BLE delegate to stop receiving callbacks
-            BluetoothManager.shared.onConnectionStateChanged = nil
-            bleScanSessionId = nil
-            
-            let isRemote = actionCurrent == "remoteAccess"
-            
-            DelegateManager.shared.onCompleted(
-                resultCode: PassFlowResultCode.FAIL.rawValue,
-                isRemoteAccess: isRemote,
-                direction: activeQRCodeContent?.qrCode?.d,
-                clubId: activeQRCodeContent?.clubInfo?.i,
-                clubName: activeQRCodeContent?.clubInfo?.n,
-                message: lastFailureMessage,
-                code: lastFailureCode
-            )
+            // Code of an earlier attempt would be misleading here
+            completeFlow(resultCode, isRemoteAccess: isRemoteAccess, code: failure.code, httpStatus: failure.httpStatus)
         }
     }
     
     private func executeRemoteAccess() {
-        guard let content = activeQRCodeContent,
-              let qrCodeId = content.qrCode?.i else {
+        guard let qrCodeId = activeQRCodeContent?.qrCode?.i else {
             LogManager.shared.error(message: "Missing required data for remote access")
             // Critical error: Complete flow as failed
-            DelegateManager.shared.onCompleted(
-                resultCode: PassFlowResultCode.FAIL.rawValue,
-                isRemoteAccess: true,
-                direction: activeQRCodeContent?.qrCode?.d,
-                clubId: activeQRCodeContent?.clubInfo?.i,
-                clubName: activeQRCodeContent?.clubInfo?.n
-            )
+            completeFlow(.FAIL, isRemoteAccess: true)
             return
         }
         
-        let request = RequestAccess(qrCodeId: qrCodeId, installationId: ConfigurationManager.shared.getInstallationId())
+        let currentFlowId = flowId
         
         LogManager.shared.info(message: "Executing remote access")
-        AccessPointService().remoteOpen(request: request) { result in
+        AccessPointService().remoteOpen(qrCodeId: qrCodeId) { result in
+            guard currentFlowId != nil, currentFlowId == self.flowId else {
+                LogManager.shared.info(message: "Remote access answer of a previous flow is ignored")
+                return
+            }
+            
             switch result {
             case .success(let response):
                 LogManager.shared.info(message: "Remote access successful with code: \(response?.code ?? "None")")
                 self.addToStates(state: .RUN_ACTION_REMOTE_ACCESS_PASS_SUCCEED, data: response?.code)
-
-                // Clear delegate to stop receiving BLE callbacks (scan may not be active)
-                BluetoothManager.shared.onConnectionStateChanged = nil
-                self.bleScanSessionId = nil
-
-                DelegateManager.shared.onCompleted(
-                    resultCode: PassFlowResultCode.SUCCESS.rawValue,
-                    isRemoteAccess: true,
-                    direction: content.qrCode?.d != nil ? content.qrCode!.d! : nil,
-                    clubId: content.clubInfo?.i,
-                    clubName: content.clubInfo?.n,
-                    message: response?.message,
-                    code: response?.code
-                )
-
+                
+                // Only 200 is a success
+                self.completeFlow(.SUCCESS, isRemoteAccess: true, code: response?.code, httpStatus: 200)
+                
             case .failure(let error):
-                LogManager.shared.error(message: "Remote access failed: \(error.localizedDescription)")
-
-                // Store error message and result code for potential use in
-                // onCompleted. Same rule as the Bluetooth leg: the last attempted
-                // path owns the code, but a path that produced none does not
-                // erase the code of an earlier one.
-                self.lastFailureMessage = error.message
-                self.lastFailureCode = error.resultCode ?? self.lastFailureCode
-
-                // Add specific error state based on status code (matching Android implementation)
-                let statusCode = error.code
-                if statusCode == 401 {
-                    self.addToStates(state: .RUN_ACTION_REMOTE_ACCESS_UNAUTHORIZED, data: error.message)
-                } else if statusCode == 404 {
-                    self.addToStates(state: .RUN_ACTION_REMOTE_ACCESS_DEVICE_NOT_CONNECTED, data: error.message)
-                } else if statusCode == 408 {
-                    self.addToStates(state: .RUN_ACTION_REMOTE_ACCESS_DEVICE_TIMEOUT, data: error.message)
-                } else if statusCode == 0 || statusCode == -1000 {
-                    self.addToStates(state: .RUN_ACTION_REMOTE_ACCESS_NO_NETWORK, data: error.message)
-                } else {
-                    self.addToStates(state: .RUN_ACTION_REMOTE_ACCESS_REQUEST_FAILED, data: error.message)
-                }
-                
-                // Important: Don't fallback to Bluetooth if unauthorized (401)
-                // User is not authorized - Bluetooth won't help either!
-                let shouldTryFallback = statusCode != 401 && !self.actionList.isEmpty
-                
-                if shouldTryFallback {
-                    LogManager.shared.info(message: "Remote access failed (code: \(statusCode)), trying next action (Bluetooth fallback)")
-                    self.executeNextAction()
-                } else {
-                    if statusCode == 401 {
-                        LogManager.shared.info(message: "Remote access failed: Unauthorized (401) - no fallback")
-                    } else {
-                        LogManager.shared.info(message: "Remote access failed - no fallback action available")
-                    }
-                    
-                    DelegateManager.shared.onCompleted(
-                        resultCode: PassFlowResultCode.FAIL.rawValue,
-                        isRemoteAccess: true,
-                        direction: content.qrCode?.d != nil ? content.qrCode!.d! : nil,
-                        clubId: content.clubInfo?.i,
-                        clubName: content.clubInfo?.n,
-                        message: error.message,
-                        code: self.lastFailureCode
-                    )
-                }
+                self.addToStates(state: self.remoteFailureState(error), data: error.failure.code)
+                self.onAttemptFailed(error.failure, message: nil, isRemoteAccess: true)
             }
+        }
+    }
+    
+    private func remoteFailureState(_ error: RequestError) -> PassFlowStateCode {
+        switch error.failure {
+        case .notSent:
+            return .RUN_ACTION_REMOTE_ACCESS_NO_NETWORK
+        case .credentialsUnavailable:
+            return .RUN_ACTION_CREDENTIALS_UNAVAILABLE
+        case .resultUnknown:
+            return .RUN_ACTION_REMOTE_ACCESS_RESULT_UNKNOWN
+        default:
+            break
+        }
+        
+        if error.status == 401 {
+            return .RUN_ACTION_REMOTE_ACCESS_UNAUTHORIZED
+        }
+        
+        // The same status is used for different results, only the code tells them apart
+        switch error.failure.code {
+        case "A-3002":
+            return .RUN_ACTION_REMOTE_ACCESS_DEVICE_NOT_CONNECTED
+        case "A-3003":
+            return .RUN_ACTION_REMOTE_ACCESS_DEVICE_TIMEOUT
+        default:
+            return .RUN_ACTION_REMOTE_ACCESS_REQUEST_FAILED
         }
     }
     

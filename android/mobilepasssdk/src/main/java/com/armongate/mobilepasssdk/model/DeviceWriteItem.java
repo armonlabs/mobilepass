@@ -33,4 +33,6 @@ public class DeviceWriteItem {
     public BluetoothGattDescriptor descriptor;
 
     public boolean useDescriptor;
+    /** Set for the parts of a Mac+ message */
+    public Object macSession;
 }

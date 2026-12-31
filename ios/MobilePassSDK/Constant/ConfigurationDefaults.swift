@@ -14,5 +14,5 @@ struct ConfigurationDefaults {
     static let BLEConnectionTimeout     = 10
     static let LocationVerificationTimeout = 30
     static let Language                 = "en"
-    static let CurrentListVersion       = "1"
+    static let CurrentListVersion       = "2"
 }

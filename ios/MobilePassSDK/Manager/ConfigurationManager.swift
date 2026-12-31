@@ -36,17 +36,7 @@ class ConfigurationManager: NSObject {
     // MARK: Public Methods
     
     public func setConfig(data: Configuration) -> Void {
-        let configChanged = mCurrentConfig?.memberId != data.memberId || 
-                           mCurrentConfig?.apiKey != data.apiKey
-        
         mCurrentConfig = data
-        
-        // Clear cached keys if member or API key changed
-        if configChanged {
-            HandshakeManager.shared.clearCache()
-            EphemeralKeyManager.shared.clear()
-            LogManager.shared.info(message: "Configuration changed, cleared authentication caches")
-        }
     }
     
     public func setReady() throws -> Void {
@@ -86,8 +76,13 @@ class ConfigurationManager: NSObject {
         return mCurrentConfig?.installationId
     }
     
-    public func getApiKey() -> String? {
-        return mCurrentConfig?.apiKey
+    public func getCredentialProvider() -> MobilePassCredentialProvider? {
+        return mCurrentConfig?.credentialProvider
+    }
+    
+    /// Version of the app that uses the SDK, nil when it cannot be read
+    public func getAppVersion() -> String? {
+        return AppVersion.normalize(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
     }
     
     public func getPrivateKey() -> String {
@@ -97,8 +92,9 @@ class ConfigurationManager: NSObject {
     public func getServerURL() -> String {
         var serverUrl: String = mCurrentConfig?.serverUrl ?? ""
         
-        if (serverUrl.count > 0 && !serverUrl.hasSuffix("/")) {
-            serverUrl += "/"
+        // Paths of the requests begin with a slash
+        while serverUrl.hasSuffix("/") {
+            serverUrl.removeLast()
         }
         
         return serverUrl
@@ -124,10 +120,6 @@ class ConfigurationManager: NSObject {
     
     public func getLogLevel() -> Int {
         return mCurrentConfig?.logLevel?.rawValue ?? LogLevel.Info.rawValue
-    }
-    
-    public func getConfigurationLog() -> String {
-        return mCurrentConfig?.getLog() ?? ""
     }
     
     public func getQRCodesCount() -> Int {
@@ -165,11 +157,10 @@ class ConfigurationManager: NSObject {
     private func getStoredQRCodes() -> Void {
         _ = try? StorageManager.shared.deleteValue(key: StorageKeys.QRCODES, secure: false)
         
-        let storageQRCodes:         String? = try? StorageManager.shared.getValue(key: StorageKeys.LIST_QRCODES, secure: false)
-        let storageAccessPoints:    String? = try? StorageManager.shared.getValue(key: StorageKeys.LIST_ACCESSPOINTS, secure: false)
+        let storedList = ListStorage.load()
         
-        mQRCodes        = (storageQRCodes != nil && storageQRCodes!.count > 0 ? try? JSONUtil.shared.decodeJSONData(jsonString: storageQRCodes!) : [:]) ?? [:]
-        mAccessPoints   = (storageAccessPoints != nil && storageAccessPoints!.count > 0 ? try? JSONUtil.shared.decodeJSONData(jsonString: storageAccessPoints!) : [:]) ?? [:]
+        mQRCodes        = storedList.flatMap { try? JSONUtil.shared.decodeJSONData(jsonString: $0.qrCodes) } ?? [:]
+        mAccessPoints   = storedList.flatMap { try? JSONUtil.shared.decodeJSONData(jsonString: $0.accessPoints) } ?? [:]
         
         // Notify app about cached data availability
         DelegateManager.shared.qrCodeListChanged(
@@ -203,6 +194,7 @@ class ConfigurationManager: NSObject {
     
     private func checkKeyPair() throws -> Bool {
         mCurrentKeyPair = nil
+        CryptoManager.shared.deletePermanentKeys()
         
         let firstRun: String = try StorageManager.shared.getValue(key: StorageKeys.FIRST_RUN, secure: false)
         if (firstRun == "") {
@@ -219,7 +211,7 @@ class ConfigurationManager: NSObject {
                         
             for user in mUserKeyDetails {
                 if (user.userId == getMemberId()) {
-                    LogManager.shared.info(message: "Key pair has already been generated for member id: \(getMemberId())")
+                    LogManager.shared.info(message: "Key pair has already been generated for member")
                     mCurrentKeyPair = CryptoKeyPair(publicKey: user.publicKey, privateKey: user.privateKey)
                     break
                 }
@@ -230,7 +222,7 @@ class ConfigurationManager: NSObject {
             newlyCreated = true
             
             mCurrentKeyPair = CryptoManager.shared.generateKeyPair()
-            LogManager.shared.info(message: "New key pair is generated for member id: \(getMemberId())")
+            LogManager.shared.info(message: "New key pair is generated for member")
             
             mUserKeyDetails.append(StorageDataUserDetails(userId: getMemberId(), publicKey: mCurrentKeyPair!.publicKey, privateKey: mCurrentKeyPair!.privateKey))
             let jsonString = try JSONUtil.shared.encodeJSONArray(data: mUserKeyDetails)
@@ -265,7 +257,7 @@ class ConfigurationManager: NSObject {
                     self.getAccessPoints(clear: false, force: false)
                 } else if case .failure(let error) = result {
                     DelegateManager.shared.onMemberIdSyncCompleted(success: false,
-                                                                   statusCode: error.code)
+                                                                   statusCode: error.status)
                     
                     LogManager.shared.error(message: "Sending user info to server has failed", code: LogCodes.CONFIGURATION_SERVER_SYNC_INFO)
                     
@@ -273,7 +265,7 @@ class ConfigurationManager: NSObject {
                 }
             })
         } else {
-            LogManager.shared.info(message: "User info has already been sent to server for member id: \(getMemberId())")
+            LogManager.shared.info(message: "User info has already been sent to server for member")
             self.getAccessPoints(clear: false, force: false)
         }
     }
@@ -282,11 +274,13 @@ class ConfigurationManager: NSObject {
         if case .success(let receivedData) = result {
             if (receivedData == nil) {
                 LogManager.shared.error(message: "Empty data received for access points list", code: LogCodes.CONFIGURATION_SERVER_SYNC_LIST)
+                onListFailed(status: 0)
                 return
             }
             
             if (receivedData!.i == nil || receivedData!.p == nil) {
                 LogManager.shared.error(message: "Synchronization list response has invalid fields", code: LogCodes.CONFIGURATION_SERVER_SYNC_LIST)
+                onListFailed(status: 0)
                 return
             }
             
@@ -360,10 +354,7 @@ class ConfigurationManager: NSObject {
                     let valueQRCodesToStore:        String? = try? JSONUtil.shared.encodeJSONData(data: self.mQRCodes)
                     let valueAccessPointsToStore:   String? = try? JSONUtil.shared.encodeJSONData(data: self.mAccessPoints)
                     
-                    _ = try StorageManager.shared.setValue(key: StorageKeys.LIST_VERSION, value: ConfigurationDefaults.CurrentListVersion, secure: false)
-                    _ = try StorageManager.shared.setValue(key: StorageKeys.LIST_QRCODES, value: valueQRCodesToStore ?? "", secure: false)
-                    _ = try StorageManager.shared.setValue(key: StorageKeys.LIST_ACCESSPOINTS, value: valueAccessPointsToStore ?? "", secure: false)
-                    _ = try StorageManager.shared.setValue(key: StorageKeys.LIST_SYNC_DATE, value: (Int64(Date().timeIntervalSince1970 * 1000)).description, secure: false)
+                    try ListStorage.save(qrCodes: valueQRCodesToStore ?? "", accessPoints: valueAccessPointsToStore ?? "", syncDate: Int64(Date().timeIntervalSince1970 * 1000))
                     
                     LogManager.shared.info(message: "Updated QR Code list is ready to use, total: \(mQRCodes.count), version: \(ConfigurationDefaults.CurrentListVersion)")
                     LogManager.shared.info(message: "Updated Access Point list is ready to use, total: \(mAccessPoints.count), version: \(ConfigurationDefaults.CurrentListVersion)")
@@ -383,19 +374,25 @@ class ConfigurationManager: NSObject {
                 self.clearConfigActiveDate()
             }
         } else if case .failure(let error) = result {
-            self.clearConfigActiveDate()
-
-            if (error.code == 409) {
+            if (error.status == 409) {
+                self.clearConfigActiveDate()
+                
                 LogManager.shared.warn(message: "Sync error received for qr codes and access points, definition list will be retrieved again", code: LogCodes.CONFIGURATION_SERVER_SYNC_LIST)
                 getAccessPoints(clear: true, force: true)
             } else {
-                LogManager.shared.error(message: "Getting definition list of qr codes and access points has failed", code: LogCodes.CONFIGURATION_SERVER_SYNC_LIST)
-                LogManager.shared.warn(message: mQRCodes.count > 0 ? "Stored qr code list will be used for passing flow" : "There is no qr code that stored before to continue passing flow", code: LogCodes.CONFIGURATION_SERVER_SYNC_LIST)
-                
-                DelegateManager.shared.qrCodeListChanged(state: .USING_STORED_DATA_AFTER_ERROR,
-                                                         count: mQRCodes.count)
+                onListFailed(status: error.status)
             }
         }
+    }
+    
+    private func onListFailed(status: Int) {
+        self.clearConfigActiveDate()
+        
+        LogManager.shared.error(message: "Getting definition list of qr codes and access points has failed with status code \(status)", code: LogCodes.CONFIGURATION_SERVER_SYNC_LIST)
+        LogManager.shared.warn(message: mQRCodes.count > 0 ? "Stored qr code list will be used for passing flow" : "There is no qr code that stored before to continue passing flow", code: LogCodes.CONFIGURATION_SERVER_SYNC_LIST)
+        
+        DelegateManager.shared.qrCodeListChanged(state: .USING_STORED_DATA_AFTER_ERROR,
+                                                 count: mQRCodes.count)
     }
 
     private func clearConfigActiveDate() -> Void {

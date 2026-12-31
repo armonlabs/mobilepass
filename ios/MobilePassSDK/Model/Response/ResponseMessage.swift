@@ -9,5 +9,4 @@ import Foundation
 
 struct ResponseMessage: Codable {
     var code: String?
-    var message: String?
 }

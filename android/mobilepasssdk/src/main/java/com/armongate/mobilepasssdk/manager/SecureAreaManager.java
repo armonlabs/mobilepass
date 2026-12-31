@@ -12,6 +12,8 @@ import android.security.keystore.KeyProperties;
 import android.text.TextUtils;
 import android.util.Base64;
 
+import com.armongate.mobilepasssdk.util.ArrayUtil;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -29,6 +31,7 @@ import java.security.UnrecoverableEntryException;
 import java.security.UnrecoverableKeyException;
 import java.security.cert.CertificateException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Calendar;
 
 import javax.crypto.BadPaddingException;
@@ -48,6 +51,9 @@ public class SecureAreaManager {
     private static final String AES_MODE_M_OR_GREATER   = "AES/GCM/NoPadding";
     private static final String AES_MODE_LESS_THAN_M    = "AES/ECB/PKCS7Padding";
     private static final String KEY_ALIAS               = "ArmonCommunication20181009";
+    private static final String RANDOM_IV_PREFIX        = "v2:";
+    private static final int    IV_LENGTH               = 12;
+    /** Only to read values that were stored before 3.0.0 */
     private static final byte[] FIXED_IV                = new byte[]{33, 12, 23, 55, 62, 15, 71, 48, 30, 11, 45, 60};
     private static final String CHARSET_NAME            = "UTF-8";
     private static final String RSA_ALGORITHM_NAME      = "RSA";
@@ -63,6 +69,11 @@ public class SecureAreaManager {
 
     public SecureAreaManager(Context context) {
         mContext = context;
+    }
+
+    /** Value was encrypted with the fixed IV of the previous versions */
+    static boolean isPreviousFormat(String encryptedData) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !encryptedData.isEmpty() && !encryptedData.startsWith(RANDOM_IV_PREFIX);
     }
 
     // Using algorithm as described at https://medium.com/@ericfu/securely-storing-secrets-in-an-android-application-501f030ae5a3
@@ -218,8 +229,12 @@ public class SecureAreaManager {
         Cipher cipher;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             cipher = Cipher.getInstance(AES_MODE_M_OR_GREATER);
-            cipher.init(Cipher.ENCRYPT_MODE, getSecretKeyAPIMorGreater(),
-                    new GCMParameterSpec(128, FIXED_IV));
+            byte[] iv = new byte[IV_LENGTH];
+            new SecureRandom().nextBytes(iv);
+            cipher.init(Cipher.ENCRYPT_MODE, getSecretKeyAPIMorGreater(), new GCMParameterSpec(128, iv));
+
+            byte[] encrypted = cipher.doFinal(stringDataToEncrypt.getBytes(CHARSET_NAME));
+            return RANDOM_IV_PREFIX + Base64.encodeToString(ArrayUtil.concat(iv, encrypted), Base64.NO_WRAP);
         } else {
             cipher = Cipher.getInstance(AES_MODE_LESS_THAN_M, CIPHER_PROVIDER_NAME_ENCRYPTION_DECRYPTION_AES);
             try {
@@ -246,13 +261,22 @@ public class SecureAreaManager {
             throw new IllegalArgumentException("Data to be decrypted must be non null");
         }
 
-        byte[] encryptedDecodedData = Base64.decode(encryptedData, Base64.DEFAULT);
+        byte[] iv                   = FIXED_IV;
+        byte[] encryptedDecodedData;
+
+        if (encryptedData.startsWith(RANDOM_IV_PREFIX)) {
+            byte[] stored           = Base64.decode(encryptedData.substring(RANDOM_IV_PREFIX.length()), Base64.NO_WRAP);
+            iv                      = Arrays.copyOf(stored, IV_LENGTH);
+            encryptedDecodedData    = Arrays.copyOfRange(stored, IV_LENGTH, stored.length);
+        } else {
+            encryptedDecodedData    = Base64.decode(encryptedData, Base64.DEFAULT);
+        }
 
         Cipher c;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 c = Cipher.getInstance(AES_MODE_M_OR_GREATER);
-                c.init(Cipher.DECRYPT_MODE, getSecretKeyAPIMorGreater(), new GCMParameterSpec(128, FIXED_IV));
+                c.init(Cipher.DECRYPT_MODE, getSecretKeyAPIMorGreater(), new GCMParameterSpec(128, iv));
             } else {
                 c = Cipher.getInstance(AES_MODE_LESS_THAN_M, CIPHER_PROVIDER_NAME_ENCRYPTION_DECRYPTION_AES);
                 c.init(Cipher.DECRYPT_MODE, getSecretKeyAPILessThanM());

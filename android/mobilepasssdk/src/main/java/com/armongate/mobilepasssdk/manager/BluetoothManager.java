@@ -20,14 +20,20 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelUuid;
+import android.os.SystemClock;
+import android.util.Base64;
 
 import com.armongate.mobilepasssdk.constant.DataTypes;
 import com.armongate.mobilepasssdk.constant.LogCodes;
 import com.armongate.mobilepasssdk.constant.PacketHeaders;
+import com.armongate.mobilepasssdk.constant.SdkInfo;
 import com.armongate.mobilepasssdk.constant.UUIDs;
 import com.armongate.mobilepasssdk.delegate.BluetoothManagerDelegate;
-import com.armongate.mobilepasssdk.enums.Language;
+import com.armongate.mobilepasssdk.flow.AttemptFailure;
+import com.armongate.mobilepasssdk.flow.CredentialValidator;
 import com.armongate.mobilepasssdk.model.BLEDataContent;
 import com.armongate.mobilepasssdk.model.BLEScanConfiguration;
 import com.armongate.mobilepasssdk.model.DeviceCapability;
@@ -36,7 +42,10 @@ import com.armongate.mobilepasssdk.model.DeviceConnectionInfo;
 import com.armongate.mobilepasssdk.model.DeviceConnectionStatus;
 import com.armongate.mobilepasssdk.model.DeviceInRange;
 import com.armongate.mobilepasssdk.model.DeviceWriteItem;
-import com.armongate.mobilepasssdk.util.ArrayUtil;
+import com.armongate.mobilepasssdk.protocol.LegacyChallengeResponse;
+import com.armongate.mobilepasssdk.protocol.MacBleMessage;
+import com.armongate.mobilepasssdk.protocol.MacBleTransfer;
+import com.armongate.mobilepasssdk.service.MacRequest;
 import com.armongate.mobilepasssdk.util.ConverterUtil;
 import com.armongate.mobilepasssdk.util.DataParserUtil;
 
@@ -92,6 +101,17 @@ public class BluetoothManager {
     private boolean                         mWriteActive    = false;
     private int                             mReconnectCount = 0;
     private boolean                         shouldAllowReconnect = true; // Prevent reconnect after manual disconnect
+
+    /** Limit of the protocol, counted from the start message */
+    private static final long               MAC_TRANSFER_TIMEOUT_MS = 10000;
+    /** The device waits up to 20 seconds for the decision of Mac+ */
+    private static final long               MAC_RESULT_TIMEOUT_MS   = 22000;
+    private static final Object             MAC_TIMER_TOKEN         = new Object();
+    private static final int                DEFAULT_MTU             = 23;
+
+    private final Handler                   mainHandler     = new Handler(Looper.getMainLooper());
+    private MacSession                      macSession      = null;
+    private int                             currentMtu      = DEFAULT_MTU;
 
     // Public Functions
 
@@ -221,6 +241,10 @@ public class BluetoothManager {
 
     public void stopScan(boolean disconnect) {
         LogManager.getInstance().info("Bluetooth scanner is stopping...");
+
+        if (disconnect) {
+            clearMacSession();
+        }
 
         if (this.activeContext == null) {
             LogManager.getInstance().warn("BluetoothManager: activeContext is null in stopScan. Initialization may be missing.", LogCodes.BLUETOOTH_MISSING_CONTEXT);
@@ -358,7 +382,11 @@ public class BluetoothManager {
 
         // Clear connection limit flags
         isConnectionActive = false;
+        mWriteQueue.clear();
+        mWriteActive = false;
         
+        clearMacSession();
+
         // Reset reconnection flags for new scan
         mReconnectCount = 0;
         shouldAllowReconnect = true; // Allow reconnect for connection errors during active scan
@@ -545,7 +573,7 @@ public class BluetoothManager {
 
     private void writeToDevice(DeviceWriteItem item) {
         if (item.connection != null) {
-            LogManager.getInstance().debug("Write to device > " + (item.useDescriptor ? item.notifyEnable : ConverterUtil.bytesToHexString(item.message)));
+            LogManager.getInstance().debug("Write to device > " + (item.useDescriptor ? item.notifyEnable : item.message.length + " bytes"));
 
             this.mWriteQueue.add(item);
             checkWriteQueue();
@@ -600,7 +628,13 @@ public class BluetoothManager {
                 currentItem.characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
                 currentItem.characteristic.setValue(currentItem.message);
 
-                currentItem.connection.writeCharacteristic(currentItem.characteristic);
+                boolean isAccepted = currentItem.connection.writeCharacteristic(currentItem.characteristic);
+
+                if (!isAccepted && currentItem.macSession != null) {
+                    // Nothing has left the phone, so the message is still incomplete
+                    this.mWriteActive = false;
+                    failMacSession((MacSession) currentItem.macSession, AttemptFailure.notSent());
+                }
             }
         }
     }
@@ -665,85 +699,188 @@ public class BluetoothManager {
         return code.isEmpty() ? null : code;
     }
 
-    private byte[] generateChallengeResponse(byte[] challenge, byte[] iv, DeviceConnectionInfo deviceInfo, boolean supportsResultCode) throws Exception {
-        if (currentConfiguration.dataUserBarcode == null || currentConfiguration.dataUserBarcode.isEmpty()) {
-            // Direction challenge has no result code variant
-            return this.generateDirectionChallengeResponse(challenge, iv, deviceInfo);
-        } else {
-            return this.generateMacfitChallengeResponse(challenge, iv, deviceInfo, supportsResultCode);
+    private byte[] generateChallengeResponse(byte[] challenge, byte[] iv, DeviceConnectionInfo deviceInfo, boolean supportsResultCode) {
+        byte[] encryptedChallenge = CryptoManager.getInstance().encryptBytesWithIV(ConfigurationManager.getInstance().getPrivateKey(), deviceInfo.publicKey, challenge, iv);
+
+        return LegacyChallengeResponse.build(currentConfiguration, ConfigurationManager.getInstance().getInstallationId(), supportsResultCode, encryptedChallenge);
+    }
+
+    // Mac+ Flow
+
+    /** A single message on a single connection */
+    private static class MacSession {
+        final BluetoothGatt                 connection;
+        final BluetoothGattCharacteristic   characteristic;
+        final MacBleTransfer                transfer;
+        /** The device logs the same value, it is not a secret */
+        final String                        connectionId;
+        final long                          startedAt = SystemClock.elapsedRealtime();
+
+        MacSession(BluetoothGatt connection, BluetoothGattCharacteristic characteristic, byte[] challenge) {
+            this.connection     = connection;
+            this.characteristic = characteristic;
+            this.transfer       = new MacBleTransfer(challenge);
+            this.connectionId   = String.format("%02x%02x%02x%02x", challenge[0], challenge[1], challenge[2], challenge[3]);
+        }
+
+        String getLogDetails() {
+            return ", connection: " + connectionId + ", elapsed: " + (SystemClock.elapsedRealtime() - startedAt) + "ms";
         }
     }
 
-    private byte[] generateDirectionChallengeResponse(byte[] challenge, byte[] iv, DeviceConnectionInfo deviceInfo) throws Exception {
-        byte[] resultData = new byte[] {
-                PacketHeaders.PROTOCOLV2.GROUP.AUTH,
-                PacketHeaders.PROTOCOLV2.AUTH.DIRECTION_CHALLENGE,
-                PacketHeaders.PLATFORM_ANDROID
-        };
+    private void startMacSession(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] challenge) {
+        final MacSession session = new MacSession(gatt, characteristic, challenge);
+        macSession = session;
 
-        resultData = ArrayUtil.concat(resultData, ConverterUtil.stringToData(currentConfiguration.dataUserId, 16, (byte)0, false));
-        resultData = ArrayUtil.concat(resultData, ConverterUtil.stringToData(currentConfiguration.hardwareId, 16, (byte)0, false));
-        resultData = ArrayUtil.add(resultData, (byte)ConverterUtil.mergeToData(currentConfiguration.deviceNumber, currentConfiguration.direction, currentConfiguration.relayNumber));
+        LogManager.getInstance().info("Device supports Mac+ flow, connection: " + session.connectionId);
 
-        byte[] encryptedResponse = CryptoManager.getInstance().encryptBytesWithIV(ConfigurationManager.getInstance().getPrivateKey(), deviceInfo.publicKey, challenge, iv);
-        resultData = ArrayUtil.concat(resultData, encryptedResponse);
+        onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.MAC_PLUS_STARTED);
 
-        return resultData;
+        if (macSession != session) {
+            return;
+        }
+
+        if (currentConfiguration.credentials == null) {
+            failMacSession(session, AttemptFailure.notSent());
+            return;
+        }
+
+        currentConfiguration.credentials.whenReady(new CredentialManager.Listener() {
+            @Override
+            public void onCompleted(Map<String, String> fields) {
+                if (macSession != session) {
+                    return;
+                }
+
+                if (fields == null) {
+                    failMacSession(session, AttemptFailure.credentialsUnavailable());
+                } else {
+                    sendMacMessage(session, fields);
+                }
+            }
+        });
     }
 
-    private byte[] generateMacfitChallengeResponse(byte[] challenge, byte[] iv, DeviceConnectionInfo deviceInfo, boolean supportsResultCode) throws Exception {
-        // Determine if installationId exists
-        String installationId = ConfigurationManager.getInstance().getInstallationId();
-        boolean hasInstallationId = installationId != null && !installationId.isEmpty();
+    private void sendMacMessage(MacSession session, Map<String, String> appFields) {
+        DeviceConnection        connectedDevice = currentConnectedDevices.get(session.connection.getDevice().getAddress());
+        DeviceConnectionInfo    deviceInfo      = connectedDevice != null ? currentConfiguration.deviceList.get(connectedDevice.serviceUUID.toLowerCase()) : null;
 
-        // Create header data with dynamic challenge type.
-        // The result code type carries the same body as the installationId type,
-        // including the length prefix, so it is also used when there is no
-        // installationId - the length is then zero. Without a capability byte
-        // nothing changes: older firmware keeps receiving 0x07 or 0x06 exactly as
-        // before. Sending 0x08 to firmware that does not know it would be parsed
-        // as a direction challenge and fail the pass, hence the capability check.
-        byte challengeHeader;
+        if (deviceInfo == null) {
+            LogManager.getInstance().error("Message cannot be prepared because of empty stored device definition", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+            failMacSession(session, AttemptFailure.notSent());
+            return;
+        }
 
-        if (supportsResultCode) {
-            challengeHeader = PacketHeaders.PROTOCOLV2.AUTH.MACFIT_CHALLENGE_WITH_RESULTCODE;
-        } else if (hasInstallationId) {
-            challengeHeader = PacketHeaders.PROTOCOLV2.AUTH.MACFIT_CHALLENGE_WITH_INSTALLATIONID;
+        try {
+            ConfigurationManager    configuration   = ConfigurationManager.getInstance();
+            byte[]                  devicePublicKey = Base64.decode(deviceInfo.publicKey, Base64.NO_WRAP);
+            String                  employeeProof   = null;
+
+            try {
+                employeeProof = MacBleMessage.employeeProof(
+                        Base64.decode(configuration.getPrivateKey(), Base64.NO_WRAP), devicePublicKey,
+                        session.transfer.challenge, appFields.get(CredentialValidator.REQUEST_ID_FIELD), currentConfiguration.qrCodeId);
+            } catch (Exception ex) {
+                // Optional field, the pass does not depend on it
+                LogManager.getInstance().warn("Employee proof could not be prepared", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+            }
+
+            Map<String, String> body = MacRequest.bluetoothBody(appFields, currentConfiguration.qrCodeId, SdkInfo.VERSION,
+                    configuration.getAppVersion(), configuration.getInstallationId());
+
+            byte[] content = MacBleMessage.content(body, currentConfiguration.dataUserId, employeeProof);
+
+            List<byte[]> frames = MacBleMessage.encrypt(content, devicePublicKey, session.transfer.challenge, currentMtu);
+
+            LogManager.getInstance().info("Message is ready, content length: " + content.length + ", MTU: " + currentMtu + ", writes: " + frames.size()
+                    + ", employee proof: " + (employeeProof != null ? "Set" : "Empty")
+                    + ", request: " + appFields.get(CredentialValidator.REQUEST_ID_FIELD) + session.getLogDetails());
+
+            session.transfer.start(frames);
+        } catch (MacBleMessage.TooLargeException ex) {
+            LogManager.getInstance().warn(ex.getMessage(), LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+            failMacSession(session, AttemptFailure.notSent());
+            return;
+        } catch (Exception ex) {
+            LogManager.getInstance().error("Message could not be prepared: " + ex.getClass().getSimpleName(), LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+            failMacSession(session, AttemptFailure.notSent());
+            return;
+        }
+
+        startMacTimer(session, MAC_TRANSFER_TIMEOUT_MS);
+        writeNextMacFrame(session);
+    }
+
+    private void writeNextMacFrame(MacSession session) {
+        byte[] frame = session.transfer.next();
+
+        if (frame == null) {
+            LogManager.getInstance().info("Message is delivered, waiting for the result" + session.getLogDetails());
+            return;
+        }
+
+        if (session.transfer.isHandedOver()) {
+            // The device may start processing as soon as it gets the last part
+            startMacTimer(session, MAC_RESULT_TIMEOUT_MS);
+        }
+
+        DeviceWriteItem item = new DeviceWriteItem(frame, session.characteristic, session.connection);
+        item.macSession = session;
+        writeToDevice(item);
+    }
+
+    private void onMacResult(MacSession session, byte[] packet) {
+        MacBleMessage.Result result = MacBleMessage.readResult(packet, session.transfer.challenge);
+
+        if (result == null) {
+            LogManager.getInstance().warn("Result of another connection is ignored", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+            return;
+        }
+
+        LogManager.getInstance().info("Device reported result: " + (result.succeeded ? "Succeed" : "Failed") + ", code: " + (result.code != null ? result.code : "None") + ", status: " + result.httpStatus + session.getLogDetails());
+
+        if (result.succeeded) {
+            clearMacSession();
+
+            if (delegate != null) {
+                delegate.onConnectionStateChanged(DeviceConnectionStatus.macPlusSucceeded(session.connection.getDevice().getAddress(), result.code, result.httpStatus));
+            }
+
+            disconnect();
         } else {
-            challengeHeader = PacketHeaders.PROTOCOLV2.AUTH.MACFIT_CHALLENGE;
+            failMacSession(session, AttemptFailure.deviceRejected(result.code, result.httpStatus));
+        }
+    }
+
+    private void failMacSession(MacSession session, AttemptFailure failure) {
+        if (macSession != session) {
+            return;
         }
 
-        // Body shape follows the opcode, never a separate flag. If these two ever
-        // drift apart the device reads the length byte where the encrypted
-        // challenge starts and every pass fails.
-        boolean carriesInstallationId = challengeHeader != PacketHeaders.PROTOCOLV2.AUTH.MACFIT_CHALLENGE;
+        clearMacSession();
+        LogManager.getInstance().warn("Mac+ flow has failed: " + failure.kind + ", code: " + (failure.code != null ? failure.code : "None") + ", message handed over: " + session.transfer.isHandedOver() + session.getLogDetails(), LogCodes.BLUETOOTH_CONNECTION_FAILED);
 
-        LogManager.getInstance().debug("Challenge response type: " + String.format("%02X", challengeHeader) + ", carries installation id: " + carriesInstallationId);
-
-        byte[] resultData = new byte[] {
-                PacketHeaders.PROTOCOLV2.GROUP.AUTH,
-                challengeHeader,
-                PacketHeaders.PLATFORM_ANDROID
-        };
-
-        resultData = ArrayUtil.concat(resultData, ConverterUtil.stringToData(currentConfiguration.dataUserId, 16, (byte)0, false));
-        resultData = ArrayUtil.concat(resultData, ConverterUtil.stringToData(currentConfiguration.dataUserBarcode, 16, (byte)0, false));
-        resultData = ArrayUtil.concat(resultData, ConverterUtil.hexStringToBytes(currentConfiguration.qrCodeId.replace("-", "")));
-        resultData = ArrayUtil.add(resultData, currentConfiguration.language == Language.EN ? (byte)0x01 : (byte)0x00);
-
-        // Add length prefixed installationId when the opcode carries it. An empty
-        // installationId is sent as a zero length, which the device reads as
-        // "no installation id"
-        if (carriesInstallationId) {
-            byte[] installationIdBytes = hasInstallationId ? installationId.getBytes() : new byte[0];
-            resultData = ArrayUtil.add(resultData, (byte) installationIdBytes.length);
-            resultData = ArrayUtil.concat(resultData, installationIdBytes);
+        if (delegate != null) {
+            delegate.onConnectionStateChanged(DeviceConnectionStatus.macPlusFailed(session.connection.getDevice().getAddress(), failure));
         }
 
-        byte[] encryptedResponse = CryptoManager.getInstance().encryptBytesWithIV(ConfigurationManager.getInstance().getPrivateKey(), deviceInfo.publicKey, challenge, iv);
-        resultData = ArrayUtil.concat(resultData, encryptedResponse);
+        disconnect();
+    }
 
-        return resultData;
+    private void clearMacSession() {
+        macSession = null;
+        mainHandler.removeCallbacksAndMessages(MAC_TIMER_TOKEN);
+    }
+
+    private void startMacTimer(final MacSession session, final long timeout) {
+        mainHandler.removeCallbacksAndMessages(MAC_TIMER_TOKEN);
+        mainHandler.postAtTime(new Runnable() {
+            @Override
+            public void run() {
+                LogManager.getInstance().warn("Mac+ flow has reached its time limit: " + timeout + "ms", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+                failMacSession(session, session.transfer.interruption());
+            }
+        }, MAC_TIMER_TOKEN, SystemClock.uptimeMillis() + timeout);
     }
 
     private void changeCommunicationState(String identifier, boolean start, int rssiValue) {
@@ -883,243 +1020,308 @@ public class BluetoothManager {
         }
     };
 
-    private BluetoothGattCallback mBluetoothGattCallback = new BluetoothGattCallback()
+    /** Events arrive on a binder thread, the flow runs only on the main thread */
+    private final BluetoothGattCallback mBluetoothGattCallback = new BluetoothGattCallback()
     {
         @Override
-        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activeContext.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
-                LogManager.getInstance().info("Missing BluetoothScan permission!");
-                super.onConnectionStateChange(gatt, status, newState);
+        public void onConnectionStateChange(final BluetoothGatt gatt, final int status, final int newState) {
+            mainHandler.post(new Runnable() { @Override public void run() { handleConnectionStateChange(gatt, status, newState); } });
+        }
+
+        @Override
+        public void onMtuChanged(final BluetoothGatt gatt, final int mtu, final int status) {
+            mainHandler.post(new Runnable() { @Override public void run() { handleMtuChanged(gatt, mtu, status); } });
+        }
+
+        @Override
+        public void onServicesDiscovered(final BluetoothGatt gatt, final int status) {
+            mainHandler.post(new Runnable() { @Override public void run() { handleServicesDiscovered(gatt, status); } });
+        }
+
+        @Override
+        public void onCharacteristicWrite(final BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, final int status) {
+            mainHandler.post(new Runnable() { @Override public void run() { handleCharacteristicWrite(gatt, status); } });
+        }
+
+        @Override
+        public void onDescriptorWrite(BluetoothGatt gatt, final BluetoothGattDescriptor descriptor, final int status) {
+            final byte[] value = descriptor.getValue();
+            mainHandler.post(new Runnable() { @Override public void run() { handleDescriptorWrite(descriptor, value, status); } });
+        }
+
+        @Override
+        public void onCharacteristicChanged(final BluetoothGatt gatt, final BluetoothGattCharacteristic characteristic) {
+            // The next packet overwrites the value
+            final byte[] value = characteristic.getValue() != null ? characteristic.getValue().clone() : null;
+            mainHandler.post(new Runnable() { @Override public void run() { handleCharacteristicChanged(gatt, characteristic, value); } });
+        }
+    };
+
+    private void handleConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activeContext.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+            LogManager.getInstance().info("Missing BluetoothScan permission!");
+            return;
+        }
+
+        String state;
+
+        switch (newState) {
+            case BluetoothProfile.STATE_CONNECTED:
+                state = "Connected";
+                break;
+            case BluetoothProfile.STATE_CONNECTING:
+                state = "Connecting";
+                break;
+            case BluetoothProfile.STATE_DISCONNECTING:
+                state = "Disconnecting";
+                break;
+            case BluetoothProfile.STATE_DISCONNECTED:
+                state = "Disconnected";
+                break;
+            default:
+                state = "Unknown";
+        }
+
+        LogManager.getInstance().info("Connection state changed, new state: " + state + ", status: " + (status == BluetoothGatt.GATT_SUCCESS ? "Succeed" : "Failed (" + status + ")"));
+
+        if (newState == BluetoothProfile.STATE_CONNECTED) {
+            LogManager.getInstance().info("Connected to " + gatt.getDevice().getName());
+
+            // Change MTU size for large packets
+            currentMtu = DEFAULT_MTU;
+            gatt.requestMtu(185);
+        } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+            LogManager.getInstance().info("Disconnected from " + gatt.getDevice().getName());
+
+            DeviceConnection current = currentConnectedDevices.get(gatt.getDevice().getAddress());
+
+            if (current == null || current.connection != gatt) {
+                // Belongs to a previous scan, must not affect the active one
+                lastConnectionTime.put(gatt.getDevice().getAddress(), System.currentTimeMillis());
+                gatt.close();
                 return;
             }
 
-            String state;
+            mWriteActive = false;
+            mWriteQueue.clear();
 
-            switch (newState) {
-                case BluetoothProfile.STATE_CONNECTED:
-                    state = "Connected";
-                    break;
-                case BluetoothProfile.STATE_CONNECTING:
-                    state = "Connecting";
-                    break;
-                case BluetoothProfile.STATE_DISCONNECTING:
-                    state = "Disconnecting";
-                    break;
-                case BluetoothProfile.STATE_DISCONNECTED:
-                    state = "Disconnected";
-                    break;
-                default:
-                    state = "Unknown";
+            if (macSession != null && macSession.connection == gatt) {
+                failMacSession(macSession, macSession.transfer.interruption());
+                // The message was given to this connection, it is never repeated
+                onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.DISCONNECTED);
+                return;
             }
 
-            LogManager.getInstance().info("Connection state changed, new state: " + state + ", status: " + (status == BluetoothGatt.GATT_SUCCESS ? "Succeed" : "Failed"));
+            if (status == 133 && mReconnectCount < 2 && shouldAllowReconnect) {
+                LogManager.getInstance().info("Try reconnection to " + gatt.getDevice().getName());
 
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                LogManager.getInstance().info("Connected to " + gatt.getDevice().getName());
+                isConnectionActive = false;
+                mReconnectCount++;
+                gatt.close();
+                connectToDevice(gatt.getDevice().getAddress());
+            } else {
+                if (status == 133 && !shouldAllowReconnect) {
+                    LogManager.getInstance().info("Reconnection blocked - manual disconnect requested");
+                }
+                onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.DISCONNECTED);
+            }
+        }
+    }
 
-                // Change MTU size for large packets
-                gatt.requestMtu(185);
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                LogManager.getInstance().info("Disconnected from " + gatt.getDevice().getName());
+    private void handleMtuChanged(BluetoothGatt gatt, int mtu, int status) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activeContext.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+            LogManager.getInstance().info("Missing BluetoothScan permission!");
+            return;
+        }
 
-                mWriteActive = false;
-                mWriteQueue.clear();
+        if(status == BluetoothGatt.GATT_SUCCESS) {
+            LogManager.getInstance().debug("MTU size changed successfully: " + mtu);
+            currentMtu = mtu;
+            LogManager.getInstance().debug("Starting discover services...");
 
-                if (status == 133 && mReconnectCount < 2 && shouldAllowReconnect) {
-                    LogManager.getInstance().info("Try reconnection to " + gatt.getDevice().getName());
+            gatt.discoverServices();
+        }
+        else {
+            LogManager.getInstance().error("Changing MTU size failed! Status: " + status, LogCodes.BLUETOOTH_CONNECTION_FLOW);
+            onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
+        }
+    }
 
-                    isConnectionActive = false;
-                    mReconnectCount++;
-                    connectToDevice(gatt.getDevice().getAddress());
+    private void handleServicesDiscovered(BluetoothGatt gatt, int status) {
+        LogManager.getInstance().debug("Service discovered with status: " + status);
+
+        if (gatt.getServices() == null || gatt.getServices().isEmpty()) {
+            LogManager.getInstance().warn("List of peripheral services is empty for " + gatt.getDevice().getAddress(), LogCodes.BLUETOOTH_CONNECTION_FLOW);
+            onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
+            return;
+        }
+
+        for (BluetoothGattService service: gatt.getServices()) {
+            if (filterServiceUUIDs.contains(service.getUuid())) {
+                LogManager.getInstance().debug("Service found for peripheral (" + gatt.getDevice().getAddress() + "), UUID: " + service.getUuid().toString());
+
+                DeviceConnection device = currentConnectedDevices.get(gatt.getDevice().getAddress());
+
+                if (device != null) {
+                    for (BluetoothGattCharacteristic characteristicIterator : service.getCharacteristics()) {
+                        if (filterCharacteristicUUIDs.contains(characteristicIterator.getUuid())) {
+                            LogManager.getInstance().debug("Characteristic found for peripheral (" + gatt.getDevice().getAddress() + "), UUID: " + characteristicIterator.getUuid().toString());
+
+                            LogManager.getInstance().debug("Store characteristic with UUID: " + characteristicIterator.getUuid().toString());
+                            device.characteristics.put(characteristicIterator.getUuid().toString(), characteristicIterator);
+                        }
+                    }
+
+                    if (currentConfiguration != null) {
+                        LogManager.getInstance().debug("Auto subscribe for modes other than passing with close phone");
+                        changeCommunicationState(gatt.getDevice().getAddress(), true, 0);
+                    }
                 } else {
-                    if (status == 133 && !shouldAllowReconnect) {
-                        LogManager.getInstance().info("Reconnection blocked - manual disconnect requested");
-                    }
-                    onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.DISCONNECTED);
-                }
-            }
-
-            super.onConnectionStateChange(gatt, status, newState);
-        }
-
-        @Override
-        public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
-            super.onMtuChanged(gatt, mtu, status);
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activeContext.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
-                LogManager.getInstance().info("Missing BluetoothScan permission!");
-                return;
-            }
-
-            if(status == BluetoothGatt.GATT_SUCCESS) {
-                LogManager.getInstance().debug("MTU size changed successfully: " + mtu);
-                LogManager.getInstance().debug("Starting discover services...");
-
-                gatt.discoverServices();
-            }
-            else {
-                LogManager.getInstance().error("Changing MTU size failed!", LogCodes.BLUETOOTH_CONNECTION_FLOW);
-                onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
-            }
-        }
-
-        @Override
-        public void onServicesDiscovered(BluetoothGatt gatt, int status) {
-            super.onServicesDiscovered(gatt, status);
-
-            LogManager.getInstance().debug("Service discovered with status: " + status);
-
-            if (gatt.getServices() == null || gatt.getServices().isEmpty()) {
-                LogManager.getInstance().warn("List of peripheral services is empty for " + gatt.getDevice().getAddress(), LogCodes.BLUETOOTH_CONNECTION_FLOW);
-                onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
-                return;
-            }
-
-            for (BluetoothGattService service: gatt.getServices()) {
-                if (filterServiceUUIDs.contains(service.getUuid())) {
-                    LogManager.getInstance().debug("Service found for peripheral (" + gatt.getDevice().getAddress() + "), UUID: " + service.getUuid().toString());
-
-                    DeviceConnection device = currentConnectedDevices.get(gatt.getDevice().getAddress());
-
-                    if (device != null) {
-                        for (BluetoothGattCharacteristic characteristicIterator : service.getCharacteristics()) {
-                            if (filterCharacteristicUUIDs.contains(characteristicIterator.getUuid())) {
-                                LogManager.getInstance().debug("Characteristic found for peripheral (" + gatt.getDevice().getAddress() + "), UUID: " + characteristicIterator.getUuid().toString());
-
-                                LogManager.getInstance().debug("Store characteristic with UUID: " + characteristicIterator.getUuid().toString());
-                                device.characteristics.put(characteristicIterator.getUuid().toString(), characteristicIterator);
-                            }
-                        }
-
-                        if (currentConfiguration != null) {
-                            LogManager.getInstance().debug("Auto subscribe for modes other than passing with close phone");
-                            changeCommunicationState(gatt.getDevice().getAddress(), true, 0);
-                        }
-                    } else {
-                        LogManager.getInstance().warn("Device cannot be found in connected devices list, stop process!", LogCodes.BLUETOOTH_CONNECTION_FLOW);
-                        onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
-                    }
-                }
-            }
-        }
-
-        @Override
-        public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
-            super.onCharacteristicWrite(gatt, characteristic, status);
-
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                LogManager.getInstance().debug("Write to device for characteristic completed successfully!");
-            } else {
-                LogManager.getInstance().error("Write to device for characteristic failed!", LogCodes.BLUETOOTH_CONNECTION_FLOW);
-            }
-
-            onWriteCompleted();
-        }
-
-        @Override
-        public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
-            super.onDescriptorWrite(gatt, descriptor, status);
-
-            byte[] dataValue = descriptor.getValue();
-            if(dataValue == null) {
-                LogManager.getInstance().debug("Descriptor value is empty on this go-round");
-                onWriteCompleted();
-                return;
-            }
-
-            // 0x01 - Subscribe
-            // 0x00 - Unsubscribe
-
-            if (dataValue[0] == 0x01) {
-                LogManager.getInstance().debug("Subscribed to characteristic: " + descriptor.getCharacteristic().getUuid().toString());
-            } else if (dataValue[0] == 0x00) {
-                LogManager.getInstance().debug("Unsubscribed from characteristic: " + descriptor.getCharacteristic().getUuid().toString());
-            }
-
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                LogManager.getInstance().debug("Write to device for descriptor completed successfully!");
-            } else {
-                LogManager.getInstance().error("Write to device for descriptor failed!", LogCodes.BLUETOOTH_CONNECTION_FLOW);
-            }
-
-            onWriteCompleted();
-        }
-
-        @Override
-        public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic) {
-            super.onCharacteristicChanged(gatt, characteristic);
-
-            try {
-                byte[] receivedData = characteristic.getValue();
-
-                if (receivedData == null || receivedData.length == 0) {
-                    LogManager.getInstance().error("Value that received from characteristic is empty, disconnect now", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+                    LogManager.getInstance().warn("Device cannot be found in connected devices list, stop process!", LogCodes.BLUETOOTH_CONNECTION_FLOW);
                     onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
-                    return;
-                } else {
-                    LogManager.getInstance().debug("New value received from characteristic");
-                    LogManager.getInstance().debug("Received Data: " + ConverterUtil.bytesToHexString(receivedData));
                 }
+            }
+        }
+    }
 
-                if (!currentConnectedDevices.containsKey(gatt.getDevice().getAddress())) {
-                    LogManager.getInstance().warn("Value received but peripheral is not in connected devices' list, ignore data!", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
-                    return;
+    private void handleCharacteristicWrite(BluetoothGatt gatt, int status) {
+        DeviceConnection current = currentConnectedDevices.get(gatt.getDevice().getAddress());
+
+        if (current == null || current.connection != gatt) {
+            // Belongs to a previous scan, must not release the queue of the active one
+            return;
+        }
+
+        MacSession session = macSession != null && macSession.connection == gatt ? macSession : null;
+
+        if (status == BluetoothGatt.GATT_SUCCESS) {
+            LogManager.getInstance().debug("Write to device for characteristic completed successfully!");
+        } else {
+            LogManager.getInstance().error("Write to device for characteristic failed! Status: " + status, LogCodes.BLUETOOTH_CONNECTION_FLOW);
+        }
+
+        onWriteCompleted();
+
+        if (session != null) {
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                writeNextMacFrame(session);
+            } else {
+                failMacSession(session, session.transfer.interruption());
+            }
+        }
+    }
+
+    private void handleDescriptorWrite(BluetoothGattDescriptor descriptor, byte[] dataValue, int status) {
+        if(dataValue == null) {
+            LogManager.getInstance().debug("Descriptor value is empty on this go-round");
+            onWriteCompleted();
+            return;
+        }
+
+        // 0x01 - Subscribe
+        // 0x00 - Unsubscribe
+
+        if (dataValue[0] == 0x01) {
+            LogManager.getInstance().debug("Subscribed to characteristic: " + descriptor.getCharacteristic().getUuid().toString());
+        } else if (dataValue[0] == 0x00) {
+            LogManager.getInstance().debug("Unsubscribed from characteristic: " + descriptor.getCharacteristic().getUuid().toString());
+        }
+
+        if (status == BluetoothGatt.GATT_SUCCESS) {
+            LogManager.getInstance().debug("Write to device for descriptor completed successfully!");
+        } else {
+            LogManager.getInstance().error("Write to device for descriptor failed! Status: " + status, LogCodes.BLUETOOTH_CONNECTION_FLOW);
+        }
+
+        onWriteCompleted();
+    }
+
+    private void handleCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] receivedData) {
+        try {
+            if (receivedData == null || receivedData.length == 0) {
+                LogManager.getInstance().error("Value that received from characteristic is empty, disconnect now", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+                onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
+                return;
+            } else {
+                LogManager.getInstance().debug("New value received from characteristic");
+                LogManager.getInstance().debug("Received data length: " + receivedData.length);
+            }
+
+            if (!currentConnectedDevices.containsKey(gatt.getDevice().getAddress())) {
+                LogManager.getInstance().warn("Value received but peripheral is not in connected devices' list, ignore data!", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+                return;
+            }
+
+            if (MacBleMessage.isResult(receivedData)) {
+                if (macSession != null && macSession.connection == gatt) {
+                    onMacResult(macSession, receivedData);
                 }
+                return;
+            }
 
+            if (macSession != null) {
+                // Only the result is expected after the challenge
+                return;
+            }
 
-                BLEDataContent result = DataParserUtil.getInstance().parse(receivedData);
+            byte[] macChallenge = MacBleMessage.readChallenge(receivedData);
 
-                if (result != null) {
-                    if (result.type == DataTypes.TYPE.AuthChallengeForPublicKey) {
-                        try {
-                            String deviceId = result.data.containsKey("deviceId") ? result.data.get("deviceId").toString() : "";
+            if (macChallenge != null) {
+                startMacSession(gatt, characteristic, macChallenge);
+                return;
+            }
 
-                            DeviceConnection        connectedDevice         = currentConnectedDevices.get(gatt.getDevice().getAddress());
-                            DeviceConnectionInfo    deviceConnectionInfo    = currentConfiguration.deviceList.get(connectedDevice.serviceUUID.toLowerCase());
+            BLEDataContent result = DataParserUtil.getInstance().parse(receivedData);
 
-                            if (connectedDevice != null && deviceConnectionInfo != null) {
-                                LogManager.getInstance().debug("Auth challenge received, device id: " + deviceId);
+            if (result != null) {
+                if (result.type == DataTypes.TYPE.AuthChallengeForPublicKey) {
+                    try {
+                        String deviceId = result.data.containsKey("deviceId") ? result.data.get("deviceId").toString() : "";
 
-                                // Capability byte is absent on older firmware. It is
-                                // read per connection and never cached: the same user
-                                // meets terminals running different firmware versions.
-                                int capabilities = result.data.containsKey("capabilities") ? (Integer) result.data.get("capabilities") : 0;
-                                boolean supportsResultCode = (capabilities & PacketHeaders.PROTOCOLV2.CAPABILITY.RESULT_CODE) != 0;
+                        DeviceConnection        connectedDevice         = currentConnectedDevices.get(gatt.getDevice().getAddress());
+                        DeviceConnectionInfo    deviceConnectionInfo    = currentConfiguration.deviceList.get(connectedDevice.serviceUUID.toLowerCase());
 
-                                LogManager.getInstance().debug("Device capabilities: " + String.format("%02X", capabilities) + ", result code supported: " + supportsResultCode);
+                        if (connectedDevice != null && deviceConnectionInfo != null) {
+                            LogManager.getInstance().debug("Auth challenge received, device id: " + deviceId);
 
-                                byte[] resultData = generateChallengeResponse(
-                                        result.data.containsKey("challenge") ? ConverterUtil.hexStringToBytes(result.data.get("challenge").toString()) : new byte[0],
-                                        result.data.containsKey("iv") ? ConverterUtil.hexStringToBytes(result.data.get("iv").toString()) : new byte[0],
-                                        deviceConnectionInfo,
-                                        supportsResultCode
-                                );
+                            // Capability byte is absent on older firmware. It is
+                            // read per connection and never cached: the same user
+                            // meets terminals running different firmware versions.
+                            int capabilities = result.data.containsKey("capabilities") ? (Integer) result.data.get("capabilities") : 0;
+                            boolean supportsResultCode = (capabilities & PacketHeaders.PROTOCOLV2.CAPABILITY.RESULT_CODE) != 0;
 
-                                writeToDevice(resultData, characteristic, connectedDevice.connection);
-                            } else {
-                                LogManager.getInstance().error("Generate challenge response failed because of empty stored device definition", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
-                                onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
-                            }
-                        } catch (Exception ex) {
-                            LogManager.getInstance().error("Generate challenge response failed with error: " + ex.getLocalizedMessage(), LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+                            LogManager.getInstance().info("Device uses the previous flow, capabilities: " + String.format("%02X", capabilities) + ", result code supported: " + supportsResultCode);
+
+                            byte[] resultData = generateChallengeResponse(
+                                    result.data.containsKey("challenge") ? ConverterUtil.hexStringToBytes(result.data.get("challenge").toString()) : new byte[0],
+                                    result.data.containsKey("iv") ? ConverterUtil.hexStringToBytes(result.data.get("iv").toString()) : new byte[0],
+                                    deviceConnectionInfo,
+                                    supportsResultCode
+                            );
+
+                            writeToDevice(resultData, characteristic, connectedDevice.connection);
+                        } else {
+                            LogManager.getInstance().error("Generate challenge response failed because of empty stored device definition", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
                             onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
                         }
-                    } else if (result.type == DataTypes.TYPE.AuthChallengeResult) {
-                        processChallengeResult(gatt.getDevice().getAddress(), result);
-                    } else {
-                        LogManager.getInstance().warn("Unknown data type received from device, disconnect now!", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+                    } catch (Exception ex) {
+                        LogManager.getInstance().error("Generate challenge response failed with error: " + ex.getLocalizedMessage(), LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
                         onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
                     }
-
+                } else if (result.type == DataTypes.TYPE.AuthChallengeResult) {
+                    processChallengeResult(gatt.getDevice().getAddress(), result);
                 } else {
-                    LogManager.getInstance().warn("Unknown data received from device, disconnect now!", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+                    LogManager.getInstance().warn("Unknown data type received from device, disconnect now!", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
                     onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
                 }
-            } catch (Exception ex) {
-                LogManager.getInstance().error("Handle data that received from device failed! " + ex.getLocalizedMessage(), LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+
+            } else {
+                LogManager.getInstance().warn("Unknown data received from device, disconnect now!", LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
                 onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
             }
+        } catch (Exception ex) {
+            LogManager.getInstance().error("Handle data that received from device failed! " + ex.getLocalizedMessage(), LogCodes.BLUETOOTH_COMMUNICATION_FLOW);
+            onConnectionStateChanged(gatt.getDevice().getAddress(), DeviceConnectionStatus.ConnectionState.FAILED);
         }
-
-    };
+    }
 }

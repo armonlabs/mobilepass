@@ -29,6 +29,7 @@ public class PassFlowStateCode {
     public static final int RUN_ACTION_BLUETOOTH_TIMEOUT = 4205;        // BLE scan timeout
     public static final int RUN_ACTION_BLUETOOTH_CONNECTION_FAILED = 4208;  // BLE connection failed
     public static final int RUN_ACTION_BLUETOOTH_PASS_SUCCEED = 4209;   // BLE pass successful!
+    public static final int RUN_ACTION_BLUETOOTH_RESULT_UNKNOWN = 4210; // Message delivered, no answer from device
     
     // Location States
     public static final int RUN_ACTION_LOCATION_WAITING = 4301;      // Waiting for location verification
@@ -41,4 +42,8 @@ public class PassFlowStateCode {
     public static final int RUN_ACTION_REMOTE_ACCESS_NO_NETWORK = 4406;            // Network error
     public static final int RUN_ACTION_REMOTE_ACCESS_REQUEST_FAILED = 4407;        // Other HTTP error
     public static final int RUN_ACTION_REMOTE_ACCESS_PASS_SUCCEED = 4409;          // Remote success
+    public static final int RUN_ACTION_REMOTE_ACCESS_RESULT_UNKNOWN = 4410;        // Request sent, no answer from server
+
+    // Credential States
+    public static final int RUN_ACTION_CREDENTIALS_UNAVAILABLE = 4501;             // App did not provide token and signature
 }

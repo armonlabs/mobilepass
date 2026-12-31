@@ -3,15 +3,17 @@ package com.armongate.mobilepasssdk.model;
 import androidx.annotation.Nullable;
 
 import com.armongate.mobilepasssdk.constant.ConfigurationDefaults;
+import com.armongate.mobilepasssdk.delegate.MobilePassCredentialProvider;
 import com.armongate.mobilepasssdk.delegate.MobilePassDelegate;
 
 public class Configuration {
 
     /**
-     * API key for SDK authentication
-     * Each authorized application receives a unique key
+     * Provides the member token and signature of each request.
+     *
+     * The SDK keeps a strong reference, prefer an object that does not hold an Activity.
      */
-    public String apiKey;
+    public MobilePassCredentialProvider credentialProvider;
 
     /**
      * Member id that will be used for validation to pass
@@ -29,7 +31,7 @@ public class Configuration {
     public @Nullable String installationId;
 
     /**
-     * URL of server that communicate between SDK, devices and validation server
+     * Root address of the Mac+ API, e.g. https://api.macfit.com
      */
     public String serverUrl;
 
@@ -44,7 +46,7 @@ public class Configuration {
     /**
      * Bluetooth connection timeout in seconds
      *
-     * default: 5 seconds
+     * default: 10 seconds
      */
     public @Nullable Integer connectionTimeout;
 
@@ -79,11 +81,14 @@ public class Configuration {
 
 
     public String getLog() {
-        return "ApiKey: " + (this.apiKey != null ? this.apiKey.substring(0, Math.min(8, this.apiKey.length())) + "..." : "Empty")
-                + " | MemberId: " + (this.memberId != null ? this.memberId : "Empty")
-                + " | Barcode: " + (this.barcode != null ? this.barcode : "Empty")
-                + " | InstallationId: " + (this.installationId != null ? this.installationId : "Empty")
+        // Member details are not written to the logs
+        return "ServerUrl: " + this.serverUrl
+                + " | MemberId: " + (this.memberId != null && !this.memberId.isEmpty() ? "Set" : "Empty")
+                + " | Barcode: " + (this.barcode != null && !this.barcode.isEmpty() ? "Set" : "Empty")
+                + " | InstallationId: " + (this.installationId != null && !this.installationId.isEmpty() ? "Set" : "Empty")
+                + " | CredentialProvider: " + (this.credentialProvider != null ? "Set" : "Empty")
                 + " | ContinueWithoutBLE: " + (this.continueWithoutBLE != null ? this.continueWithoutBLE : ConfigurationDefaults.ContinueWithoutBLE)
                 + " | BLEConnectionTimeout: " + (this.connectionTimeout != null ? this.connectionTimeout : ConfigurationDefaults.BLEConnectionTimeout);
     }
+
 }

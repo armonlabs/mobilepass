@@ -2,12 +2,21 @@
 //  BaseService.swift
 //  MobilePassSDK
 //
-//  Created by Erinc Cakir on 9.02.2021.
-//
 
 import Foundation
 import UIKit
 
+struct ServiceRequest {
+    let method: String
+    /// Path without the server address and the query
+    let path: String
+    var query: String? = nil
+    var body: String? = nil
+    /// Remote pass, waits longer and only 200 is a success
+    var isAccess = false
+}
+
+/// Sends requests to Mac+. The app gives the headers of every request, nothing is retried automatically.
 class BaseService: NSObject {
     
     // MARK: Singleton
@@ -17,262 +26,145 @@ class BaseService: NSObject {
         super.init()
     }
     
-    // MARK: - User-Agent
+    // MARK: Constants
+    
+    private let timeout: TimeInterval = 30
+    /// Mac+ may need up to 55 seconds for the decision
+    private let timeoutAccess: TimeInterval = 60
+    
+    // MARK: Private Fields
+    
+    /// Nothing is written to the disk
+    private(set) lazy var session: URLSession = createSession(configuration: .ephemeral)
     
     private lazy var cachedUserAgent: String = {
-        let sdkVersion = LogManager.shared.getVersion()
-        var osVersion = ProcessInfo.processInfo.operatingSystemVersionString
-            .replacingOccurrences(of: "Version ", with: "")
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        var deviceModel = UIDevice.current.model.replacingOccurrences(of: "\n", with: " ")
-        var locale = Locale.current.identifier
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString.replacingOccurrences(of: "Version ", with: "")
+        let details = "iOS \(osVersion); \(UIDevice.current.model); \(Locale.current.identifier)"
         
-        osVersion = osVersion.components(separatedBy: .controlCharacters).joined().trimmingCharacters(in: .whitespaces)
-        deviceModel = deviceModel.components(separatedBy: .controlCharacters).joined().trimmingCharacters(in: .whitespaces)
-        locale = locale.components(separatedBy: .controlCharacters).joined().trimmingCharacters(in: .whitespaces)
-        
-        if osVersion.isEmpty { osVersion = "Unknown" }
-        if deviceModel.isEmpty { deviceModel = "Unknown" }
-        if locale.isEmpty { locale = "en_US" }
-        
-        return "MobilePassSDK/\(sdkVersion) (iOS \(osVersion); \(deviceModel); \(locale))"
+        return "MobilePassSDK/\(LogManager.shared.getVersion()) (\(details.components(separatedBy: .controlCharacters).joined()))"
     }()
     
     // MARK: Public Functions
     
-    func requestGet<T: Decodable>(url: String, completion: @escaping (Result<T?, RequestError>) -> Void) {
-        LogManager.shared.debug(message: "New GET request to \(url)")
-        
-        if !url.contains("sdk/handshake") {
-            ensureHandshakeAndRequest(url: url, body: nil, completion: completion)
-        } else {
-            let urlRequest: URLRequest? = createRequest(url: url, body: nil, completion: completion)
-            
-            if (urlRequest != nil) {
-                request(request: urlRequest!, completion: completion)
-            } else {
-                LogManager.shared.debug(message: "GET request to \(url) is cancelled")
-            }
-        }
+    #if DEBUG
+    /// Tests answer the requests without a server
+    func useSession(configuration: URLSessionConfiguration) {
+        session = createSession(configuration: configuration)
     }
+    #endif
     
-    func requestPost<T: Decodable>(url: String, data: [String: Any], completion: @escaping (Result<T?, RequestError>) -> Void) {
-        LogManager.shared.debug(message: "New POST request to \(url)")
+    /// Completion is called on the main thread
+    func send<T: Decodable>(_ request: ServiceRequest, ignoreContent: Bool = false, completion: @escaping (Result<T?, RequestError>) -> Void) {
+        let signedRequest = MobilePassRequest(method: request.method, path: request.path, query: request.query, body: request.body ?? "")
         
-        if !url.contains("sdk/handshake") {
-            ensureHandshakeAndRequest(url: url, body: data, completion: completion)
-        } else {
-            let urlRequest: URLRequest? = createRequest(url: url, body: data, completion: completion)
-            
-            if (urlRequest != nil) {
-                request(request: urlRequest!, completion: completion)
-            } else {
-                LogManager.shared.debug(message: "POST request to \(url) is cancelled")
+        CredentialManager.shared.headers(for: signedRequest) { headers in
+            guard let headers = headers else {
+                completion(.failure(RequestError(failure: .credentialsUnavailable)))
+                return
             }
-        }
-    }
-    
-    private func ensureHandshakeAndRequest<T: Decodable>(url: String, body: [String: Any]?, completion: @escaping (Result<T?, RequestError>) -> Void) {
-        HandshakeManager.shared.ensureHandshake { [weak self] result in
-            guard let self = self else { return }
             
-            switch result {
-            case .success():
-                let urlRequest: URLRequest? = self.createRequest(url: url, body: body, completion: completion)
+            guard let urlRequest = self.createRequest(request, appHeaders: headers) else {
+                LogManager.shared.error(message: "Request to \(request.path) could not be created, check the server address")
+                completion(.failure(RequestError(failure: .notSent)))
+                return
+            }
+            
+            let requestId = CredentialValidator.requestId(of: headers) ?? "None"
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            LogManager.shared.info(message: "New \(request.method) request to \(request.path), request: \(requestId)")
+            
+            self.session.dataTask(with: urlRequest) { data, response, error in
+                let result: Result<T?, RequestError> = self.readAnswer(request, ignoreContent: ignoreContent, data: data, response: response, error: error)
                 
-                if (urlRequest != nil) {
-                    self.request(request: urlRequest!, completion: completion)
-                } else {
-                    LogManager.shared.debug(message: "Request to \(url) is cancelled")
-                }
+                let status  = (response as? HTTPURLResponse).map { "\($0.statusCode)" } ?? "None"
+                let details = "status: \(status), duration: \(LogManager.milliseconds(since: startedAt))ms, request: \(requestId)"
+                // Only the type, a description may contain parts of the request
+                let cause   = (error as NSError?).map { ", cause: \($0.domain) \($0.code)" } ?? ""
                 
-            case .failure(let error):
-                LogManager.shared.error(message: "Handshake failed before request: \(error.localizedDescription)")
                 DispatchQueue.main.async {
-                    completion(.failure(RequestError(message: "Authentication failed", reason: .other, code: 403)))
+                    if case .failure(let error) = result {
+                        LogManager.shared.warn(message: "Request to \(request.path) failed: \(error.failure), \(details)\(cause)")
+                    } else {
+                        LogManager.shared.info(message: "Request to \(request.path) completed, \(details)")
+                    }
+                    
+                    completion(result)
                 }
-            }
+            }.resume()
         }
+    }
+    
+    static func toJson(_ data: [String: Any]) -> String {
+        guard let json = try? JSONSerialization.data(withJSONObject: data, options: [.withoutEscapingSlashes]) else {
+            return "{}"
+        }
+        
+        return String(decoding: json, as: UTF8.self)
     }
     
     // MARK: Private Functions
     
-    private func createUrl<T: Decodable>(url: String, completion: @escaping (Result<T?, RequestError>) -> Void) -> URL {
-        let serverAddress: String? = ConfigurationManager.shared.getServerURL()
-        
-        if (serverAddress == nil || serverAddress?.count == 0) {
-            LogManager.shared.info(message: "Server address is empty, request is cancelled")
-            completion(.failure(RequestError(message: "", reason: .invalidServer, code: nil)))
-            return URL(string: "")!
-        }
-        
-        LogManager.shared.debug(message: "Request will be sent to \(serverAddress!)")
-        
-        return URL(string: "\(serverAddress!)\(url)")!
+    private func createSession(configuration: URLSessionConfiguration) -> URLSession {
+        return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
     
-    private func createRequest<T: Decodable>(url: String, body: [String: Any]?, completion: @escaping (Result<T?, RequestError>) -> Void) -> URLRequest? {
-        var request = URLRequest(url: createUrl(url: url, completion: completion))
-        request.httpMethod = body == nil ? "GET" : "POST"
+    private func createRequest(_ serviceRequest: ServiceRequest, appHeaders: [String: String]) -> URLRequest? {
+        let configuration   = ConfigurationManager.shared
+        let address         = configuration.getServerURL() + serviceRequest.path + (serviceRequest.query.map { "?\($0)" } ?? "")
         
-        var jsonData: Data?
-        if (body != nil) {
-            if #available(iOS 13.0, *) {
-                jsonData = try? JSONSerialization.data(withJSONObject: body!, options: [.withoutEscapingSlashes])
-            } else {
-                jsonData = try? JSONSerialization.data(withJSONObject: body!, options: [])
-            }
-            request.httpBody = jsonData
+        guard let url = URL(string: address), url.host != nil else {
+            return nil
         }
         
-        request.timeoutInterval = Double(30)
+        var headers = MacRequest.sdkHeaders(sdkVersion: LogManager.shared.getVersion(),
+                                            appVersion: configuration.getAppVersion(),
+                                            installationId: serviceRequest.isAccess ? configuration.getInstallationId() : nil,
+                                            language: configuration.getLanguage())
+        headers["Accept"]           = "application/json"
+        headers["Cache-Control"]    = "no-cache"
+        headers["User-Agent"]       = cachedUserAgent
         
-        request.addValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.addValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Mon, 26 Jul 1997 05:00:00 GMT", forHTTPHeaderField: "If-Modified-Since")
-        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        request.setValue(cachedUserAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("\(ConfigurationManager.shared.getLanguage())", forHTTPHeaderField: "accept-language")
-        request.setValue("\(LogManager.shared.getVersion())", forHTTPHeaderField: "mobilepass-version")
-        request.setValue("\(ConfigurationManager.shared.getMemberId())", forHTTPHeaderField: "mobilepass-memberid")
-        request.setValue("\(ConfigurationManager.shared.getBarcodeId())", forHTTPHeaderField: "mobilepass-barcode")
-        request.setValue("\(ConfigurationManager.shared.getConfigurationLog())", forHTTPHeaderField: "mobilepass-config")
-        
-        if !url.contains("sdk/handshake") {
-            if !addSignatureHeaders(to: &request, url: url, jsonData: jsonData) {
-                LogManager.shared.error(message: "Request cancelled: signature generation failed")
-                completion(.failure(RequestError(message: "Authentication required", reason: .other, code: 403)))
-                return nil
-            }
+        if serviceRequest.body != nil {
+            headers["Content-Type"] = "application/json"
         }
+        
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: serviceRequest.isAccess ? timeoutAccess : timeout)
+        request.httpMethod          = serviceRequest.method
+        request.httpBody            = serviceRequest.body.map { Data($0.utf8) }
+        request.allHTTPHeaderFields = MacRequest.merge(appHeaders: appHeaders, sdkHeaders: headers)
         
         return request
     }
     
-    private func addSignatureHeaders(to request: inout URLRequest, url: String, jsonData: Data?) -> Bool {
-        let timestamp = Int64(Date().timeIntervalSince1970)
-        
-        var bodyHash = ""
-        if let jsonData = jsonData {
-            bodyHash = CryptoManager.shared.sha256Hex(jsonData)
-        } else {
-            bodyHash = CryptoManager.shared.sha256Hex("")
+    private func readAnswer<T: Decodable>(_ request: ServiceRequest, ignoreContent: Bool, data: Data?, response: URLResponse?, error: Error?) -> Result<T?, RequestError> {
+        guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
+            return .failure(MacRequest.withoutAnswer(error))
         }
         
-        let method = request.httpMethod ?? "GET"
-        var path = url
+        // Only 200 confirms that the door has been opened
+        let succeeded = request.isAccess ? status == 200 : (200...299).contains(status)
         
-        if path.hasPrefix("api/v1/") {
-            path = String(path.dropFirst(7))
-        } else if path.hasPrefix("api/v2/") {
-            path = String(path.dropFirst(7))
+        guard succeeded else {
+            return .failure(MacRequest.rejected(status: status, body: data))
         }
         
-        guard let signature = HandshakeManager.shared.signRequest(
-            method: method,
-            path: path,
-            timestamp: timestamp,
-            bodyHash: bodyHash
-        ) else {
-            LogManager.shared.error(message: "Cannot sign request - ephemeral key not available")
-            return false
+        guard !ignoreContent, let data = data, !data.isEmpty else {
+            return .success(nil)
         }
-        
-        request.setValue("\(timestamp)", forHTTPHeaderField: "mobilepass-timestamp")
-        request.setValue(signature, forHTTPHeaderField: "mobilepass-signature")
-        
-        LogManager.shared.debug(message: "Request signed: \(method) \(path)")
-        return true
-    }
-    
-    private func request<T: Decodable>(request: URLRequest, completion: @escaping (Result<T?, RequestError>) -> Void) {
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            guard let self = self else { return }
-            
-            let response = response as? HTTPURLResponse
-            let statusCode = response?.statusCode
-            
-            guard let data = data, error == nil, statusCode != nil else {
-                LogManager.shared.debug(message: "Request failed: \(error?.localizedDescription ?? "No data")")
-                DispatchQueue.main.async {
-                    completion(.failure(RequestError(message: "", reason: .other, code: statusCode ?? 0)))
-                }
-                return
-            }
-            
-            if (statusCode != 200) {
-                // Body is parsed for every status code, not only 2xx: the result
-                // code is most valuable exactly on the error responses (member
-                // rejection, door could not be opened, service failure)
-                let responseMsg: ResponseMessage? = self.getResponse(fromData: data)
-                let message     = responseMsg?.message ?? ""
-                let resultCode  = responseMsg?.code
-
-                LogManager.shared.debug(message: "Request completed with message: \(message)")
-                LogManager.shared.debug(message: "Request completed with result code: \(resultCode ?? "None")")
-                LogManager.shared.debug(message: "Request completed with status code: \(statusCode!)")
-
-                DispatchQueue.main.async {
-                    completion(.failure(RequestError(message: message, reason: .errorCode, code: statusCode!, resultCode: resultCode)))
-                }
-                return
-            }
-
-            LogManager.shared.info(message: "Request completed successfully")
-
-            if (data.isEmpty) {
-                // Successful response without a body, there is nothing to parse
-                // and no result code to carry
-                LogManager.shared.debug(message: "Response body is empty")
-                DispatchQueue.main.async {
-                    completion(.success(nil))
-                }
-                return
-            }
-
-            let state: T? = self.getResponse(fromData: data)
-
-            DispatchQueue.main.async {
-                if (state == nil) {
-                    LogManager.shared.debug(message: "Response data is empty")
-                    completion(.failure(RequestError(message: "", reason: .other, code: -1)))
-                } else {
-                    LogManager.shared.debug(message: "Response data is valid")
-                    completion(.success(state!))
-                }
-            }
-        }
-        
-        task.resume()
-    }
-    
-    private func getResponse<T: Decodable>(fromData data: Data) -> T? {
-        let stateData = try? JSONDecoder().decode(T.self, from: data)
         
         do {
-            let decoder = JSONDecoder()
-            let _ = try decoder.decode(T.self, from: data) // messages
-            LogManager.shared.debug(message: "Parse response succeed")
-        } catch DecodingError.dataCorrupted(let context) {
-            LogManager.shared.debug(message: "Data corrupted: " + context.debugDescription)
-        } catch DecodingError.keyNotFound(let key, let context) {
-            LogManager.shared.debug(message: "Key '\(key)' not found: " + context.debugDescription)
-            LogManager.shared.debug(message: "CodingPath: " + context.codingPath.debugDescription)
-        } catch DecodingError.valueNotFound(let value, let context) {
-            LogManager.shared.debug(message: "Value '\(value)' not found: " + context.debugDescription)
-            LogManager.shared.debug(message: "CodingPath: " + context.codingPath.debugDescription)
-        } catch DecodingError.typeMismatch(let type, let context) {
-            LogManager.shared.debug(message: "Type '\(type)' mismatch: " + context.debugDescription)
-            LogManager.shared.debug(message: "CodingPath: " + context.codingPath.debugDescription)
+            return .success(try JSONDecoder().decode(T.self, from: data))
         } catch {
-            LogManager.shared.debug(message: "Parse response failed: " + error.localizedDescription)
+            // Succeeded but the content is not readable
+            return .failure(RequestError(failure: .resultUnknown(code: nil, httpStatus: status)))
         }
-        
-        if let result = stateData {
-            return result
-        }
-        
-        return nil
+    }
+}
+
+extension BaseService: URLSessionTaskDelegate {
+    /// Headers of the app are valid only for the address they were given for
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

@@ -25,39 +25,20 @@ class CryptoManager: NSObject {
     // MARK: Public Functions
     
     func generateKeyPair() -> CryptoKeyPair! {
-        let keyTagPublic:   Data? = KEY_TAG_PUBLIC.data(using: .utf8)
-        let keyTagPrivate:  Data? = KEY_TAG_PRIVATE.data(using: .utf8)
-        
-        let privateKeyAttributes = [
-            String(kSecAttrIsPermanent):    true,
-            String(kSecAttrApplicationTag): keyTagPrivate as Any,
-            String(kSecAttrAccessible):     kSecAttrAccessibleAfterFirstUnlock
-        ] as [String: Any]
-        
-        let publicKeyAttributes = [
-            String(kSecAttrIsPermanent):    true,
-            String(kSecAttrApplicationTag): keyTagPublic as Any,
-            String(kSecAttrAccessible):     kSecAttrAccessibleAfterFirstUnlock
-        ] as [String: Any]
-        
-        
         let keyPairAttributes = [
             String(kSecAttrKeyType):        kSecAttrKeyTypeECSECPrimeRandom,
             String(kSecAttrKeySizeInBits):  256,
-            String(kSecPrivateKeyAttrs):    privateKeyAttributes,
-            String(kSecPublicKeyAttrs):     publicKeyAttributes
+            // The caller decides whether the key is stored
+            String(kSecPrivateKeyAttrs):    [String(kSecAttrIsPermanent): false]
         ] as [String: Any]
         
-        var publicKey, privateKey: SecKey?;
-        let status = SecKeyGeneratePair(keyPairAttributes as CFDictionary, &publicKey, &privateKey)
-        
-        if (status == noErr) {
+        if let privateKey = SecKeyCreateRandomKey(keyPairAttributes as CFDictionary, nil), let publicKey = SecKeyCopyPublicKey(privateKey) {
             var error:Unmanaged<CFError>?
-            if let publicKeyData = SecKeyCopyExternalRepresentation(publicKey!, &error) {
+            if let publicKeyData = SecKeyCopyExternalRepresentation(publicKey, &error) {
                let dataPubKey:Data = publicKeyData as Data
                let publicKeyBase64 = dataPubKey.base64EncodedString()
                 
-                if let privateKeyData = SecKeyCopyExternalRepresentation(privateKey!, &error) {
+                if let privateKeyData = SecKeyCopyExternalRepresentation(privateKey, &error) {
                     let dataPriKey:Data = privateKeyData as Data
                     let privateKeyBase64 = dataPriKey.base64EncodedString()
          
@@ -73,6 +54,16 @@ class CryptoManager: NSObject {
         }
         
         return nil;
+    }
+    
+    /// Previous versions also left a second copy of the member's key in the keychain
+    func deletePermanentKeys() {
+        for tag in [KEY_TAG_PUBLIC, KEY_TAG_PRIVATE] {
+            SecItemDelete([
+                String(kSecClass):              kSecClassKey,
+                String(kSecAttrApplicationTag): Data(tag.utf8)
+            ] as CFDictionary)
+        }
     }
     
     func getSecret(privateKey: String, publicKey: String) -> Data? {
@@ -141,14 +132,6 @@ class CryptoManager: NSObject {
             return Data(bytes: outBytes, count: outLength)
     }
     
-    func hmacSHA256(key: Data, message: String) -> Data {
-        guard let messageData = message.data(using: .utf8) else {
-            LogManager.shared.error(message: "Failed to convert message to data for HMAC")
-            return Data()
-        }
-        return hmacSHA256(key: key, data: messageData)
-    }
-    
     func hmacSHA256(key: Data, data: Data) -> Data {
         var hmac = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
         key.withUnsafeBytes { keyBytes in
@@ -162,32 +145,25 @@ class CryptoManager: NSObject {
         return Data(hmac)
     }
     
+    /// RFC 5869
+    func hkdfSHA256(secret: Data, salt: Data, info: String, length: Int) -> Data {
+        let key = hmacSHA256(key: salt, data: secret)
+        var block = Data()
+        var result = Data()
+        var counter: UInt8 = 1
+        
+        while result.count < length {
+            block = hmacSHA256(key: key, data: block + Data(info.utf8) + Data([counter]))
+            result.append(block)
+            counter += 1
+        }
+        
+        return Data(result.prefix(length))
+    }
+    
     func generateRandomBytes(count: Int) -> Data {
-        var bytes = [UInt8](repeating: 0, count: count)
-        let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
-        if status != errSecSuccess {
-            LogManager.shared.error(message: "Failed to generate random bytes")
-            for i in 0..<count {
-                bytes[i] = UInt8.random(in: 0...255)
-            }
-        }
-        return Data(bytes)
-    }
-    
-    func sha256Hex(_ data: Data) -> String {
-        var hash = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-        data.withUnsafeBytes {
-            _ = CC_SHA256($0.baseAddress, CC_LONG(data.count), &hash)
-        }
-        return hash.map { String(format: "%02x", $0) }.joined()
-    }
-    
-    func sha256Hex(_ string: String) -> String {
-        guard let data = string.data(using: .utf8) else {
-            LogManager.shared.error(message: "Failed to convert string to UTF-8 data for hashing")
-            return ""
-        }
-        return sha256Hex(data)
+        // System generator, cannot fail
+        return Data((0..<count).map { _ in UInt8.random(in: 0...255) })
     }
     
     // MARK: Private Functions

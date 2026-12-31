@@ -20,11 +20,22 @@ class StorageManager: NSObject {
     
     private let MAX_LOG_COUNT: Int = 250
     
+    #if DEBUG
+    /// Keychain is not available to unit tests that run without an app, never part of a release
+    var testSecureValues: [String: String]? = nil
+    #endif
+    
     // MARK: Public Functions
     
     func setValue(key: String, value: String, secure: Bool) throws -> Bool {
         if (secure) {
             try validateKey(key: key)
+            #if DEBUG
+            if testSecureValues != nil {
+                testSecureValues![key] = value
+                return true
+            }
+            #endif
             return try storageSetValue(key: key, value: value)
         } else {
             let storage: UserDefaults = UserDefaults.standard
@@ -37,6 +48,11 @@ class StorageManager: NSObject {
     func getValue(key: String, secure: Bool) throws -> String {
         if (secure) {
             try validateKey(key: key)
+            #if DEBUG
+            if let values = testSecureValues {
+                return values[key] ?? ""
+            }
+            #endif
             return try storageGetValue(key: key)
         } else {
             let storage: UserDefaults = UserDefaults.standard
@@ -47,10 +63,14 @@ class StorageManager: NSObject {
     func deleteValue(key: String, secure: Bool) throws -> Bool {
         if (secure) {
             try validateKey(key: key)
+            #if DEBUG
+            testSecureValues?[key] = nil
+            #endif
             storageDeleteValue(key: key)
             return true
         } else {
-            return try setValue(key: "", value: key, secure: false)
+            UserDefaults.standard.removeObject(forKey: key)
+            return true
         }
     }
     
@@ -78,7 +98,7 @@ class StorageManager: NSObject {
         var storageDictionary = storageQueryWithKey(key: key)
         
         storageDictionary[String(kSecValueData)]       = value.data(using: .utf8)
-        storageDictionary[String(kSecAttrAccessible)]  = kSecAttrAccessibleAfterFirstUnlock
+        storageDictionary[String(kSecAttrAccessible)]  = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         
         let status: OSStatus = SecItemAdd(storageDictionary as CFDictionary, nil)
         
@@ -93,8 +113,10 @@ class StorageManager: NSObject {
     
     private func storageUpdateValue(key: String, value: String) throws -> Bool {
         let storageDictionary = storageQueryWithKey(key: key)
-        let updateDictionary = [
-            String(kSecValueData): value.data(using: .utf8)
+        let updateDictionary: [String: Any] = [
+            String(kSecValueData):      Data(value.utf8),
+            // Values of the previous versions could be moved to another phone with a backup
+            String(kSecAttrAccessible): kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         
         let status: OSStatus = SecItemUpdate(storageDictionary as CFDictionary, updateDictionary as CFDictionary)

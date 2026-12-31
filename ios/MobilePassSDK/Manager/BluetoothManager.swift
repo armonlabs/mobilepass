@@ -39,6 +39,14 @@ class BluetoothManager: NSObject {
     // Session tracking for preventing stale callbacks
     private var activeScanSessionId:        UUID? = nil
     
+    /// Limit of the protocol, counted from the start message
+    private let macTransferTimeout:         TimeInterval = 10
+    /// The device waits up to 20 seconds for the decision of Mac+
+    private let macResultTimeout:           TimeInterval = 22
+    
+    private var macSession:                 MacSession? = nil
+    private var macTimer:                   Timer? = nil
+    
     
     // MARK: Public Functions
     
@@ -58,12 +66,13 @@ class BluetoothManager: NSObject {
         }
     }
     
+    /// iOS reports the state shortly after the central manager is created
+    var isStateKnown: Bool {
+        return bluetoothState != nil
+    }
+    
     public func getCurrentState() -> DeviceCapability {
-        if (self.bluetoothState == nil) {
-            self.bluetoothState = DeviceCapability(support: false, enabled: false, needAuthorize: false)
-        }
-        
-        return self.bluetoothState!
+        return bluetoothState ?? DeviceCapability(support: false, enabled: false, needAuthorize: false)
     }
     
     public func startScan(configuration: BLEScanConfiguration) {
@@ -136,6 +145,10 @@ class BluetoothManager: NSObject {
             return
         }
         
+        if (disconnect) {
+            clearMacSession()
+        }
+        
         // Invalidate scan session - prevents stale callbacks
         activeScanSessionId = nil
         
@@ -165,7 +178,7 @@ class BluetoothManager: NSObject {
         
         onConnectionStateChanged(identifier: deviceIdentifier, connectionState: .connecting)
         
-        LogManager.shared.info(message: "Connecting to device...")
+        LogManager.shared.info(message: "Connecting to device with service UUID: \(self.currentDevicesInRange[deviceIdentifier]!.serviceUUID)")
         let deviceInRange: DeviceInRange = self.currentDevicesInRange[deviceIdentifier]!
         
         self.currentCentralManager.connect(deviceInRange.device, options: nil)
@@ -194,6 +207,7 @@ class BluetoothManager: NSObject {
         
         // Clear connection limit flags
         self.isConnectionActive = false
+        clearMacSession()
         
         LogManager.shared.debug(message: "Related fields are cleared for new scanning session");
     }
@@ -276,6 +290,8 @@ class BluetoothManager: NSObject {
             return "Failed"
         case .notFound:
             return "NotFound"
+        case .macPlusStarted:
+            return "MacPlusStarted"
         }
     }
     
@@ -319,6 +335,12 @@ extension BluetoothManager: CBCentralManagerDelegate {
         }
         
         LogManager.shared.info(message: state)
+        
+        if central.state != .poweredOn, let session = macSession {
+            // There is no separate disconnection event in this case
+            failMacSession(session, failure: session.transfer.interruption)
+        }
+        
         self.onBleStateChanged?(self.bluetoothState!)
     }
     
@@ -395,6 +417,10 @@ extension BluetoothManager: CBCentralManagerDelegate {
             LogManager.shared.warn(message: "Disconnected from \(peripheral.getName()) with error: \(error!.localizedDescription)", code: LogCodes.BLUETOOTH_CONNECTION_FLOW)
         } else {
             LogManager.shared.info(message: "Disconnected from \(peripheral.getName())")
+        }
+        
+        if let session = macSession, session.peripheral === peripheral {
+            failMacSession(session, failure: session.transfer.interruption)
         }
         
         // Note: Disconnect can happen after scan session ends - that's normal
@@ -503,6 +529,16 @@ extension BluetoothManager: CBPeripheralDelegate {
             return
         }
         
+        if let session = macSession, session.peripheral === peripheral {
+            if let error = error {
+                LogManager.shared.error(message: "Sending value to characteristic failed, error: \(error.localizedDescription)", code: LogCodes.BLUETOOTH_CONNECTION_FLOW)
+                failMacSession(session, failure: session.transfer.interruption)
+            } else {
+                writeNextMacFrame(session)
+            }
+            return
+        }
+        
         if (error != nil) {
             LogManager.shared.error(message: "Sending value to characteristic failed, error: \(error!.localizedDescription)")
             onConnectionStateChanged(identifier: peripheral.identifier.uuidString, connectionState: .failed)
@@ -515,6 +551,12 @@ extension BluetoothManager: CBPeripheralDelegate {
         // iOS specific: Verify we're in active scan session
         guard activeScanSessionId != nil else {
             LogManager.shared.debug(message: "Ignoring value update - no active scan session")
+            return
+        }
+        
+        if let error = error, let session = macSession, session.peripheral === peripheral {
+            LogManager.shared.error(message: "Receiving value from characteristic failed, error: \(error.localizedDescription)", code: LogCodes.BLUETOOTH_CONNECTION_FLOW)
+            failMacSession(session, failure: session.transfer.interruption)
             return
         }
         
@@ -537,10 +579,26 @@ extension BluetoothManager: CBPeripheralDelegate {
             return
         }
         
-        
         let receivedData: Data = characteristic.value!
         
-        LogManager.shared.debug(message: "Received Data > \(receivedData.hexEncodedString(options: .upperCase))");
+        LogManager.shared.debug(message: "Received data length: \(receivedData.count)")
+        
+        if MacBleMessage.isResult(receivedData) {
+            if let session = macSession, session.peripheral === peripheral {
+                onMacResult(session, packet: receivedData)
+            }
+            return
+        }
+        
+        if macSession != nil {
+            // Only the result is expected after the challenge
+            return
+        }
+        
+        if let challenge = MacBleMessage.readChallenge(receivedData) {
+            startMacSession(peripheral: peripheral, characteristic: characteristic, challenge: challenge)
+            return
+        }
         
         let result: BLEDataContent? = DataParserUtil.shared.parse(data: receivedData)
         
@@ -557,17 +615,15 @@ extension BluetoothManager: CBPeripheralDelegate {
                     let capabilities = result!.data?["capabilities"] as? Int ?? 0
                     let supportsResultCode = (capabilities & PacketHeaders.PROTOCOLV2.CAPABILITY.RESULT_CODE) != 0
 
-                    LogManager.shared.debug(message: "Device capabilities: \(String(capabilities, radix: 16)), result code supported: \(supportsResultCode)")
+                    LogManager.shared.info(message: "Device uses the previous flow, capabilities: \(String(capabilities, radix: 16)), result code supported: \(supportsResultCode)")
 
                     do {
-                        let connectedDevice = self.currentConnectedDevices[peripheral.identifier.uuidString]!
-                        let deviceConnectionInfo = self.currentConfiguration != nil ? self.currentConfiguration!.deviceList[connectedDevice.serviceUUID.lowercased()] : nil
+                        let deviceConnectionInfo = findDeviceInfo(peripheral: peripheral)
 
                         if (deviceConnectionInfo != nil) {
-                            let resultData: Data? = try generateChallengeResponse(challengeType:      result!.type,
-                                                                                  iv:                 (result!.data!["iv"] as? Data)!,
-                                                                                  deviceInfo:         deviceConnectionInfo!,
-                                                                                  supportsResultCode: supportsResultCode)
+                            let resultData: Data? = try generateChallengeResponse(iv:                 (result!.data!["iv"] as? Data)!,
+                                                                              deviceInfo:         deviceConnectionInfo!,
+                                                                              supportsResultCode: supportsResultCode)
                             
                             peripheral.writeValue(resultData!, for: characteristic, type: .withResponse)
                         } else {
@@ -678,110 +734,194 @@ extension BluetoothManager {
         return code.isEmpty ? nil : code
     }
     
-    private func generateChallengeResponse(challengeType: Int, iv: Data, deviceInfo: DeviceConnectionInfo, supportsResultCode: Bool) throws -> Data {
-        if (currentConfiguration!.dataUserBarcode.isEmpty) {
-            // Direction challenge has no result code variant
-            return try self.generateDirectionChallengeResponse(challengeType: challengeType, iv: iv, deviceInfo: deviceInfo)
-        } else {
-            return try self.generateMacfitChallengeResponse(challengeType: challengeType, iv: iv, deviceInfo: deviceInfo, supportsResultCode: supportsResultCode)
+    private func findDeviceInfo(peripheral: CBPeripheral) -> DeviceConnectionInfo? {
+        guard let connectedDevice = self.currentConnectedDevices[peripheral.identifier.uuidString] else {
+            return nil
         }
+        
+        return self.currentConfiguration?.deviceList[connectedDevice.serviceUUID.lowercased()]
     }
     
-    private func generateDirectionChallengeResponse(challengeType: Int, iv: Data, deviceInfo: DeviceConnectionInfo) throws -> Data {
-        // MARK: Create header data
-        let resultDataArray: [UInt8] = [
-            UInt8(PacketHeaders.PROTOCOLV2.GROUP.AUTH),
-            UInt8(PacketHeaders.PROTOCOLV2.AUTH.DIRECTION_CHALLENGE),
-            UInt8(PacketHeaders.PLATFORM_IOS)
-        ]
-        
-        var resultData: Data = Data(resultDataArray)
-        
-        // MARK: Ready encrypted response
-        var dataIV: Data = iv
-        
-        let sharedKey: Data? = CryptoManager.shared.getSecret(privateKey: ConfigurationManager.shared.getPrivateKey(), publicKey: deviceInfo.publicKey)
-        dataIV.append(sharedKey!)
-        
-        let encryptedResponse: Data = CryptoManager.shared.encodeWithSHA256(plainData: dataIV)
-        
-        // MARK: Ready result data after encryption
-        resultData.append(currentConfiguration!.dataUserId.data(using: .utf8)!.fill(length: 16, repeating: 0x00))
-        resultData.append(currentConfiguration!.hardwareId.data(using: .utf8)!.fill(length: 16, repeating: 0x00))
-        resultData.append(currentConfiguration!.deviceNumber.mergeToData(currentConfiguration!.dataDirection, currentConfiguration!.relayNumber)!)
-        
-        resultData.append(encryptedResponse)
-        
-        return resultData
-    }
-    
-    private func generateMacfitChallengeResponse(challengeType: Int, iv: Data, deviceInfo: DeviceConnectionInfo, supportsResultCode: Bool) throws -> Data {
-        // MARK: Determine if installationId exists
-        let installationId = ConfigurationManager.shared.getInstallationId() ?? ""
-        let hasInstallationId = !installationId.isEmpty
-
-        // MARK: Create header data with dynamic challenge type
-        // The result code type carries the same body as the installationId type,
-        // including the length prefix, so it is also used when there is no
-        // installationId - the length is then zero. Without a capability byte
-        // nothing changes: older firmware keeps receiving 0x07 or 0x06 exactly as
-        // before. Sending 0x08 to firmware that does not know it would be parsed
-        // as a direction challenge and fail the pass, hence the capability check.
-        let challengeHeader: UInt8
-
-        if supportsResultCode {
-            challengeHeader = UInt8(PacketHeaders.PROTOCOLV2.AUTH.MACFIT_CHALLENGE_WITH_RESULTCODE)
-        } else if hasInstallationId {
-            challengeHeader = UInt8(PacketHeaders.PROTOCOLV2.AUTH.MACFIT_CHALLENGE_WITH_INSTALLATIONID)
-        } else {
-            challengeHeader = UInt8(PacketHeaders.PROTOCOLV2.AUTH.MACFIT_CHALLENGE)
-        }
-
-        // Body shape follows the opcode, never a separate flag. If these two ever
-        // drift apart the device reads the length byte where the encrypted
-        // challenge starts and every pass fails.
-        let carriesInstallationId = challengeHeader != UInt8(PacketHeaders.PROTOCOLV2.AUTH.MACFIT_CHALLENGE)
-
-        LogManager.shared.debug(message: "Challenge response type: \(String(challengeHeader, radix: 16)), carries installation id: \(carriesInstallationId)")
-
-        let resultDataArray: [UInt8] = [
-            UInt8(PacketHeaders.PROTOCOLV2.GROUP.AUTH),
-            challengeHeader,
-            UInt8(PacketHeaders.PLATFORM_IOS)
-        ]
-        
-        var resultData: Data = Data(resultDataArray)
-        
-        // MARK: Ready encrypted response
-        var dataIV: Data = iv
-        
-        let sharedKey: Data? = CryptoManager.shared.getSecret(privateKey: ConfigurationManager.shared.getPrivateKey(), publicKey: deviceInfo.publicKey)
-        dataIV.append(sharedKey!)
-        
-        let encryptedResponse: Data = CryptoManager.shared.encodeWithSHA256(plainData: dataIV)
-        
-        // MARK: Ready result data after encryption
-        resultData.append(currentConfiguration!.dataUserId.data(using: .utf8)!.fill(length: 16, repeating: 0x00))
-        resultData.append(currentConfiguration!.dataUserBarcode.data(using: .utf8)!.fill(length: 16, repeating: 0x00))
-        resultData.append(currentConfiguration!.qrCodeId.replacingOccurrences(of: "-", with: "").data(using: .hexadecimal)!)
-        resultData.append(currentConfiguration!.language == Language.EN ? Data([0x01]) : Data([0x00]))
-        
-        // MARK: Add length prefixed installationId when the opcode carries it.
-        // An empty installationId is sent as a zero length, which the device
-        // reads as "no installation id"
-        if carriesInstallationId {
-            let installationIdData = Data(installationId.utf8)
-            resultData.append(Data([UInt8(installationIdData.count)]))
-            resultData.append(installationIdData)
+    private func generateChallengeResponse(iv: Data, deviceInfo: DeviceConnectionInfo, supportsResultCode: Bool) throws -> Data {
+        guard let sharedKey = CryptoManager.shared.getSecret(privateKey: ConfigurationManager.shared.getPrivateKey(), publicKey: deviceInfo.publicKey) else {
+            throw MacBleMessage.MessageError.cryptoFailed
         }
         
-        resultData.append(encryptedResponse)
-        
-        return resultData
+        return LegacyChallengeResponse.build(configuration: currentConfiguration!,
+                                             installationId: ConfigurationManager.shared.getInstallationId(),
+                                             supportsResultCode: supportsResultCode,
+                                             encryptedResponse: CryptoManager.shared.encodeWithSHA256(plainData: iv + sharedKey))
     }
 }
 
-
+// MARK: Mac+ Flow
+extension BluetoothManager {
+    
+    /// A single message on a single connection
+    private class MacSession {
+        let peripheral: CBPeripheral
+        let characteristic: CBCharacteristic
+        let transfer: MacBleTransfer
+        /// The device logs the same value, it is not a secret
+        let connectionId: String
+        private let startedAt = ProcessInfo.processInfo.systemUptime
+        
+        var logDetails: String {
+            return "connection: \(connectionId), elapsed: \(LogManager.milliseconds(since: startedAt))ms"
+        }
+        
+        init(peripheral: CBPeripheral, characteristic: CBCharacteristic, challenge: Data) {
+            self.peripheral     = peripheral
+            self.characteristic = characteristic
+            self.transfer       = MacBleTransfer(challenge: challenge)
+            self.connectionId   = challenge.prefix(4).map { String(format: "%02x", $0) }.joined()
+        }
+    }
+    
+    private func startMacSession(peripheral: CBPeripheral, characteristic: CBCharacteristic, challenge: Data) {
+        let session = MacSession(peripheral: peripheral, characteristic: characteristic, challenge: challenge)
+        macSession = session
+        
+        LogManager.shared.info(message: "Device supports Mac+ flow, connection: \(session.connectionId)")
+        
+        onConnectionStateChanged(identifier: peripheral.identifier.uuidString, connectionState: .macPlusStarted)
+        
+        guard macSession === session else { return }
+        
+        guard let pendingCredentials = currentConfiguration?.credentials else {
+            failMacSession(session, failure: .notSent)
+            return
+        }
+        
+        pendingCredentials.whenReady { [weak self] fields in
+            guard let self = self, self.macSession === session else { return }
+            
+            if let fields = fields {
+                self.sendMacMessage(session, appFields: fields)
+            } else {
+                self.failMacSession(session, failure: .credentialsUnavailable)
+            }
+        }
+    }
+    
+    private func sendMacMessage(_ session: MacSession, appFields: [String: String]) {
+        guard let scanConfiguration = currentConfiguration, let deviceInfo = findDeviceInfo(peripheral: session.peripheral) else {
+            LogManager.shared.error(message: "Message cannot be prepared because of empty stored device definition")
+            failMacSession(session, failure: .notSent)
+            return
+        }
+        
+        guard let requestId = appFields[CredentialValidator.requestIdField] else {
+            LogManager.shared.error(message: "Message cannot be prepared without a request id")
+            failMacSession(session, failure: .notSent)
+            return
+        }
+        
+        do {
+            let configuration = ConfigurationManager.shared
+            let employeeProof = MacBleMessage.employeeProof(memberPrivateKey: configuration.getPrivateKey(),
+                                                            devicePublicKey: deviceInfo.publicKey,
+                                                            challenge: session.transfer.challenge,
+                                                            requestId: requestId,
+                                                            qrCodeId: scanConfiguration.qrCodeId)
+            
+            if employeeProof == nil {
+                // Optional field, the pass does not depend on it
+                LogManager.shared.warn(message: "Employee proof could not be prepared")
+            }
+            
+            let body = MacRequest.bluetoothBody(appFields: appFields,
+                                                qrCodeId: scanConfiguration.qrCodeId,
+                                                sdkVersion: LogManager.shared.getVersion(),
+                                                appVersion: configuration.getAppVersion(),
+                                                installationId: configuration.getInstallationId())
+            
+            let content = try MacBleMessage.content(body: body, memberId: scanConfiguration.dataUserId, employeeProof: employeeProof)
+            
+            // Length of a single packet, longer writes with response would be split by the system
+            let maxWriteLength = session.peripheral.maximumWriteValueLength(for: .withoutResponse)
+            
+            let frames = try MacBleMessage.encrypt(content: content,
+                                                   devicePublicKey: deviceInfo.publicKey,
+                                                   challenge: session.transfer.challenge,
+                                                   maxWriteLength: maxWriteLength,
+                                                   ephemeralKey: CryptoManager.shared.generateKeyPair())
+            
+            LogManager.shared.info(message: "Message is ready, content length: \(content.count), write length: \(maxWriteLength), writes: \(frames.count), employee proof: \(employeeProof != nil ? "Set" : "Empty"), request: \(requestId), \(session.logDetails)")
+            
+            session.transfer.start(frames: frames)
+        } catch {
+            LogManager.shared.warn(message: "Message could not be prepared: \(error)", code: LogCodes.BLUETOOTH_CONNECTION_FLOW)
+            failMacSession(session, failure: .notSent)
+            return
+        }
+        
+        startMacTimer(session, timeout: macTransferTimeout)
+        writeNextMacFrame(session)
+    }
+    
+    private func writeNextMacFrame(_ session: MacSession) {
+        guard let frame = session.transfer.next() else {
+            LogManager.shared.info(message: "Message is delivered, waiting for the result, \(session.logDetails)")
+            return
+        }
+        
+        if session.transfer.isHandedOver {
+            // The device may start processing as soon as it gets the last part
+            startMacTimer(session, timeout: macResultTimeout)
+        }
+        
+        session.peripheral.writeValue(frame, for: session.characteristic, type: .withResponse)
+    }
+    
+    private func onMacResult(_ session: MacSession, packet: Data) {
+        guard let result = MacBleMessage.readResult(packet, challenge: session.transfer.challenge) else {
+            LogManager.shared.warn(message: "Result of another connection is ignored")
+            return
+        }
+        
+        LogManager.shared.info(message: "Device reported result: \(result.succeeded ? "Succeed" : "Failed"), code: \(result.code ?? "None"), status: \(result.httpStatus ?? 0), \(session.logDetails)")
+        
+        if result.succeeded {
+            clearMacSession()
+            onConnectionStateChanged?(DeviceConnectionStatus(id: session.peripheral.identifier.uuidString,
+                                                             state: .connected,
+                                                             resultCode: result.code,
+                                                             httpStatus: result.httpStatus))
+            disconnect()
+        } else {
+            failMacSession(session, failure: .deviceRejected(code: result.code, httpStatus: result.httpStatus))
+        }
+    }
+    
+    private func failMacSession(_ session: MacSession, failure: AttemptFailure) {
+        guard macSession === session else { return }
+        
+        clearMacSession()
+        LogManager.shared.warn(message: "Mac+ flow has failed: \(failure), message handed over: \(session.transfer.isHandedOver), \(session.logDetails)", code: LogCodes.BLUETOOTH_CONNECTION_FAILED)
+        
+        onConnectionStateChanged?(DeviceConnectionStatus(id: session.peripheral.identifier.uuidString,
+                                                         state: .failed,
+                                                         resultCode: failure.code,
+                                                         httpStatus: failure.httpStatus,
+                                                         macFailure: failure))
+        disconnect()
+    }
+    
+    private func clearMacSession() {
+        macSession = nil
+        macTimer?.invalidate()
+        macTimer = nil
+    }
+    
+    private func startMacTimer(_ session: MacSession, timeout: TimeInterval) {
+        macTimer?.invalidate()
+        macTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            LogManager.shared.warn(message: "Mac+ flow has reached its time limit: \(Int(timeout * 1000))ms")
+            self?.failMacSession(session, failure: session.transfer.interruption)
+        }
+    }
+}
 
 extension CBPeripheral {
     func getName() -> String {

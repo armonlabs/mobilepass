@@ -11,5 +11,6 @@ public class BLEFailCode {
     public static final int BenefitsNotAllowedClub          = 43;
     public static final int BenefitsUnknownError            = 44;
     public static final int BenefitsInvalidInstallationId   = 45;
+    public static final int BenefitsBlockedCard             = 46;
     public static final int DeviceError                     = 90;
 }

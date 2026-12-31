@@ -6,17 +6,17 @@ import com.armongate.mobilepasssdk.model.response.ResponseAccessPointList;
 
 public class DataService {
 
-    public void sendUserInfo(RequestSetUserData request, final BaseService.ServiceResultListener listener) {
-        BaseService.getInstance().requestPost("api/v1/setpublickey", request, null, listener);
+    public void sendUserInfo(RequestSetUserData request, final BaseService.ServiceResultListener<Object> listener) {
+        BaseService.getInstance().requestPost("/armon/setpublickey", BaseService.toJson(request), null, listener);
     }
 
     public void getAccessList(RequestPagination pagination, Long syncDate, final BaseService.ServiceResultListener<ResponseAccessPointList> listener) {
-        String url = "api/v2/listAccessPointsRequest?t=" + pagination.t + "&s=" + pagination.s;
+        String query = "t=" + pagination.t + "&s=" + pagination.s;
 
         if (syncDate != null) {
-            url = url + "&d=" + syncDate.toString();
+            query = query + "&d=" + syncDate.toString();
         }
 
-        BaseService.getInstance().requestGet(url, ResponseAccessPointList.class, listener);
+        BaseService.getInstance().requestGet("/armon/listAccessPointsRequest", query, ResponseAccessPointList.class, listener);
     }
 }

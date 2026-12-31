@@ -4,6 +4,7 @@ import android.content.Context;
 
 import androidx.annotation.Nullable;
 
+import com.armongate.mobilepasssdk.constant.SdkInfo;
 import com.armongate.mobilepasssdk.delegate.MobilePassDelegate;
 import com.armongate.mobilepasssdk.manager.BluetoothManager;
 import com.armongate.mobilepasssdk.manager.ConfigurationManager;
@@ -36,7 +37,10 @@ public class MobilePass {
 
         ConfigurationManager.getInstance().setConfig(context, config);
 
-        LogManager.getInstance().info("SDK Version: 2.3.0");
+        LogManager.getInstance().info("SDK Version: " + SdkInfo.VERSION
+                + " | App Version: " + ConfigurationManager.getInstance().getAppVersion()
+                + " | Android " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")"
+                + " | " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL);
         LogManager.getInstance().info("Configuration: " + config.getLog());
 
         BaseService.getInstance().setContext(context);

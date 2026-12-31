@@ -14,6 +14,8 @@ public struct DeviceConnectionStatus {
         case failed             = 3
         case disconnected       = 4
         case notFound           = 5
+        /// Device uses the Mac+ flow, its own time limits apply from now on
+        case macPlusStarted     = 6
     }
     
     var id:             String
@@ -34,4 +36,18 @@ public struct DeviceConnectionStatus {
      * be the common case for a while. `failReason` stays the only signal there.
      */
     var resultCode:     String?
+    /// Status of the answer of Mac+, only from a device that uses the Mac+ flow
+    var httpStatus:     Int? = nil
+    /// Set by the Mac+ flow, which knows how far the message has gone
+    var macFailure:     AttemptFailure? = nil
+    
+    /// What a failure means for the rest of the flow
+    var failure: AttemptFailure {
+        if let macFailure = macFailure {
+            return macFailure
+        }
+        
+        // Without an answer from the device nothing has been processed
+        return failReason != nil || resultCode != nil ? .legacyDeviceRejected(code: resultCode, reason: failReason) : .notSent
+    }
 }
